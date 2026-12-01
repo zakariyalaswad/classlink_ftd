@@ -1,11 +1,12 @@
 import { DatePipe } from '@angular/common';
-import { Component, computed, inject, input, OnInit, signal } from '@angular/core';
+import { Component, computed, inject, input, OnInit, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { SafeResourceUrl } from '@angular/platform-browser';
 import { ApiService } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
 import { FileStorageService, StoredFileAttachment } from '../core/file-storage.service';
 import { Commentaire, Publication, Remise } from '../core/models';
+import { StoreService } from '../core/store.service';
 import { AvatarComponent } from '../shared/avatar.component';
 import { IconComponent } from '../shared/icon.component';
 
@@ -429,8 +430,10 @@ interface PreviewModalData {
 export class PublicationCardComponent implements OnInit {
   readonly pub = input.required<Publication>();
   readonly isTeacher = input.required<boolean>();
+  readonly submitted = output<Remise>();
   private readonly api = inject(ApiService);
   readonly auth = inject(AuthService);
+  private readonly store = inject(StoreService);
   private readonly fileStorage = inject(FileStorageService);
 
   detailsOpen = signal(false);
@@ -600,7 +603,11 @@ export class PublicationCardComponent implements OnInit {
         this.submissions.set(subs);
         subs.forEach((s) => ((this.grades[s.id] = s.note ?? null), (this.corrections[s.id] = s.correction ?? '')));
       } else {
-        this.mine.set(await this.api.getMySubmission(this.pub().id));
+        const mySub = await this.api.getMySubmission(this.pub().id);
+        this.mine.set(mySub);
+        if (mySub) {
+          this.store.recordMySubmission(mySub);
+        }
       }
     } catch (e) {
       this.error.set((e as Error).message);
@@ -639,7 +646,10 @@ export class PublicationCardComponent implements OnInit {
         payload = payload ? `${payload}\n${marker}` : marker;
       }
       if (!payload) return;
-      this.mine.set(await this.api.submit(this.pub().id, payload));
+      const saved = await this.api.submit(this.pub().id, payload);
+      this.mine.set(saved);
+      this.store.recordMySubmission(saved);
+      this.submitted.emit(saved);
       this.texte = '';
       this.submissionAttachment.set(null);
     } catch (e) {

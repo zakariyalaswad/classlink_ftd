@@ -3,7 +3,7 @@ import { DataSnapshot, getDatabase, onValue, ref, Unsubscribe } from 'firebase/d
 import { environment } from '../../environments/environment';
 import { ApiService } from './api.service';
 import { AuthService } from './auth.service';
-import { AppNotification, Classe, Inscription, Publication, RoleClasse } from './models';
+import { AppNotification, Classe, Inscription, Publication, Remise, RoleClasse } from './models';
 
 export interface ClassTheme {
   bannerBg: string;
@@ -76,6 +76,7 @@ export class StoreService {
   readonly classes = signal<Classe[]>([]);
   readonly membersByClass = signal<Record<string, Inscription[]>>({});
   readonly publications = signal<Publication[]>([]);
+  readonly mySubmissionsByDevoir = signal<Record<string, Remise>>({});
   readonly notifications = signal<AppNotification[]>([]);
   readonly loading = signal(true);
   readonly error = signal('');
@@ -132,6 +133,7 @@ export class StoreService {
         this.classes.set([]);
         this.membersByClass.set({});
         this.publications.set([]);
+        this.mySubmissionsByDevoir.set({});
         this.notifications.set([]);
         this.loading.set(true);
       }
@@ -195,7 +197,15 @@ export class StoreService {
         onSnapshotError,
       );
 
-      this.realtimeUnsubscribers.push(unsubClasses, unsubInscriptions, unsubPublications);
+      const unsubRemises = onValue(
+        ref(db, 'remises'),
+        (snapshot: DataSnapshot) => this.handleRemisesSnapshot(uid, snapshot),
+        () => {
+          /* ignore if client rules restrict remises; REST API handles submissions */
+        },
+      );
+
+      this.realtimeUnsubscribers.push(unsubClasses, unsubInscriptions, unsubPublications, unsubRemises);
     } catch {
       if (!this.fallbackClassPollTimer) {
         this.fallbackClassPollTimer = setInterval(() => void this.syncClassesDiffFromApi(), 10000);
@@ -268,6 +278,24 @@ export class StoreService {
     }
   }
 
+  private handleRemisesSnapshot(uid: string, snapshot: DataSnapshot): void {
+    const raw = (snapshot.val() ?? {}) as Record<string, Remise>;
+    const nextMap: Record<string, Remise> = {};
+    for (const r of Object.values(raw)) {
+      if (r && r.etudiantId === uid && r.devoirId) {
+        nextMap[r.devoirId] = r;
+      }
+    }
+    if (JSON.stringify(this.mySubmissionsByDevoir()) !== JSON.stringify(nextMap)) {
+      this.mySubmissionsByDevoir.set(nextMap);
+    }
+  }
+
+  recordMySubmission(remise: Remise): void {
+    if (!remise?.devoirId) return;
+    this.mySubmissionsByDevoir.update((prev) => ({ ...prev, [remise.devoirId]: remise }));
+  }
+
   private async syncClassesDiffFromApi(): Promise<void> {
     try {
       const latest = await this.api.getClasses();
@@ -290,7 +318,7 @@ export class StoreService {
       if (hasClassesDiff(this.classes(), classes) || this.classes().length === 0) {
         this.classes.set(classes);
       }
-      const [pubs, membersEntries] = await Promise.all([
+      const [pubs, membersEntries, myRemises] = await Promise.all([
         Promise.all(classes.map((c) => this.api.getPublications(c.id).catch(() => [] as Publication[]))),
         Promise.all(
           classes.map(async (c) => {
@@ -298,8 +326,16 @@ export class StoreService {
             return [c.id, m] as const;
           }),
         ),
+        this.api.getMySubmissions ? this.api.getMySubmissions().catch(() => [] as Remise[]) : Promise.resolve([] as Remise[]),
       ]);
       this.publications.set(pubs.flat());
+      const subMap: Record<string, Remise> = {};
+      for (const r of myRemises) {
+        if (r?.devoirId) {
+          subMap[r.devoirId] = r;
+        }
+      }
+      this.mySubmissionsByDevoir.set(subMap);
       const memberMap: Record<string, Inscription[]> = {};
       for (const [cid, list] of membersEntries) {
         memberMap[cid] = list;

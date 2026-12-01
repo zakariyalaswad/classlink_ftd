@@ -464,9 +464,10 @@ export class HomeComponent {
 
   readonly upcoming = computed(() => {
     const allowedIds = new Set(this.store.roleClasses().map((c) => c.id));
+    const submitted = this.store.mySubmissionsByDevoir();
     return this.store
       .assignments()
-      .filter((a) => allowedIds.has(a.classeId) && a.dateLimite)
+      .filter((a) => allowedIds.has(a.classeId) && a.dateLimite && !submitted[a.id])
       .sort((a, b) => a.dateLimite!.localeCompare(b.dateLimite!))
       .slice(0, 5);
   });

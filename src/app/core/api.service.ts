@@ -73,6 +73,7 @@ export class ApiService {
   // --- assignments
   getSubmissions(devoirId: string) { return this.get<Remise[]>(`/assignments/${devoirId}/submissions`); }
   async getMySubmission(devoirId: string) { return (await this.get<Remise | null>(`/assignments/${devoirId}/my-submission`)) || null; }
+  getMySubmissions() { return this.get<Remise[]>('/students/grades'); }
   submit(devoirId: string, texte: string) { return this.post<Remise>(`/assignments/${devoirId}/submissions`, { texte }); }
   grade(remiseId: string, note: number, correction: string) { return this.put<Remise>(`/submissions/${remiseId}/grade`, { note, correction }); }
 

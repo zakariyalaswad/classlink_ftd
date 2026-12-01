@@ -243,7 +243,7 @@ type WorkFilter = 'ALL' | 'COURS' | 'DEVOIR';
 
             <!-- Publications Feed -->
             @for (p of publications(); track p.id) {
-              <app-publication-card [pub]="p" [isTeacher]="isTeacherView()" />
+              <app-publication-card [pub]="p" [isTeacher]="isTeacherView()" (submitted)="onSubmitted($event)" />
             } @empty {
               <div class="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-xs text-slate-400">
                 Aucune publication dans cette classe pour le moment.
@@ -388,7 +388,7 @@ type WorkFilter = 'ALL' | 'COURS' | 'DEVOIR';
               <!-- Expanded Details / Submission inside Travaux et devoirs -->
               @if (expandedWorkId() === item.id) {
                 <div class="px-5 pb-5 pt-2 bg-slate-50/50 border-t border-slate-100">
-                  <app-publication-card [pub]="item" [isTeacher]="isTeacherView()" />
+                  <app-publication-card [pub]="item" [isTeacher]="isTeacherView()" (submitted)="onSubmitted($event)" />
                 </div>
               }
             </div>
@@ -825,12 +825,14 @@ export class ClassDetailComponent {
 
   assignments = computed(() => this.publications().filter((p) => p.type === 'DEVOIR'));
 
-  upcomingAssignments = computed(() =>
-    this.assignments()
-      .filter((a) => a.dateLimite)
+  upcomingAssignments = computed(() => {
+    const localSubs = this.mySubmissionsByDevoir();
+    const storeSubs = this.store.mySubmissionsByDevoir();
+    return this.assignments()
+      .filter((a) => a.dateLimite && !localSubs[a.id] && !storeSubs[a.id])
       .sort((a, b) => a.dateLimite!.localeCompare(b.dateLimite!))
-      .slice(0, 3),
-  );
+      .slice(0, 3);
+  });
 
   filteredWorkItems = computed(() => {
     const f = this.workFilter();
@@ -887,6 +889,19 @@ export class ClassDetailComponent {
         .sort((x, y) => y.datePublication.localeCompare(x.datePublication));
       if (livePubs.length > 0 && JSON.stringify(this.publications()) !== JSON.stringify(livePubs)) {
         this.publications.set(livePubs);
+      }
+      const liveMySubs = this.store.mySubmissionsByDevoir();
+      const currentMySubs = this.mySubmissionsByDevoir();
+      let subsChanged = false;
+      const mergedSubs: Record<string, Remise | null> = { ...currentMySubs };
+      for (const [did, rem] of Object.entries(liveMySubs)) {
+        if (JSON.stringify(mergedSubs[did]) !== JSON.stringify(rem)) {
+          mergedSubs[did] = rem;
+          subsChanged = true;
+        }
+      }
+      if (subsChanged) {
+        this.mySubmissionsByDevoir.set(mergedSubs);
       }
     });
   }
@@ -959,9 +974,25 @@ export class ClassDetailComponent {
       );
       this.allSubmissionsByDevoir.set(allMap);
       this.mySubmissionsByDevoir.set(myMap);
+      for (const sub of Object.values(myMap)) {
+        if (sub) {
+          this.store.recordMySubmission(sub);
+        }
+      }
     } finally {
       this.loadingGrades.set(false);
     }
+  }
+
+  onSubmitted(remise: Remise): void {
+    this.mySubmissionsByDevoir.update((m) => ({ ...m, [remise.devoirId]: remise }));
+    this.allSubmissionsByDevoir.update((all) => {
+      const existing = all[remise.devoirId] ?? [];
+      const idx = existing.findIndex((r) => r.id === remise.id || r.etudiantId === remise.etudiantId);
+      const next = idx >= 0 ? existing.map((r, i) => (i === idx ? remise : r)) : [...existing, remise];
+      return { ...all, [remise.devoirId]: next };
+    });
+    this.store.recordMySubmission(remise);
   }
 
   gradeForStudent(devoirId: string, studentUid: string): Remise | undefined {

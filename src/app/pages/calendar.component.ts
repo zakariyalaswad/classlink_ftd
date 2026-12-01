@@ -49,9 +49,10 @@ export class CalendarComponent {
   selected = signal(CalendarComponent.key(new Date()));
 
   private byDay = computed(() => {
+    const submitted = this.store.mySubmissionsByDevoir();
     const m = new Map<string, ReturnType<StoreService['assignments']>>();
     for (const a of this.store.assignments()) {
-      if (!a.dateLimite) continue;
+      if (!a.dateLimite || submitted[a.id]) continue;
       const k = CalendarComponent.key(new Date(a.dateLimite));
       m.set(k, [...(m.get(k) ?? []), a]);
     }

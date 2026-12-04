@@ -59,6 +59,7 @@ export class ApiService {
   archive(id: string, archivee: boolean) { return this.put<Classe>(`/classes/${id}/archive?archivee=${archivee}`); }
   deleteClass(id: string) { return this.del<unknown>(`/classes/${id}`); }
   leaveClass(id: string) { return this.del<unknown>(`/classes/${id}/leave`); }
+  setClassNotifications(id: string, actives: boolean) { return this.put<Inscription>(`/classes/${id}/notifications?actives=${actives}`); }
   canAnnounce(classId: string) { return this.get<{ allowed: boolean }>(`/classes/${classId}/check-announcement-permission`); }
 
   // --- publications

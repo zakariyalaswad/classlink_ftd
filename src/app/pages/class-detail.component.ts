@@ -1,10 +1,11 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
-import { Component, computed, effect, inject, input, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
 import { ApiService } from '../core/api.service';
 import { AuthService } from '../core/auth.service';
 import { FileStorageService } from '../core/file-storage.service';
-import { Classe, Inscription, Publication, Remise, TypePublication } from '../core/models';
+import { Classe, Inscription, Publication, Remise, RoleClasse, TypePublication } from '../core/models';
 import { StoreService } from '../core/store.service';
 import { AvatarComponent } from '../shared/avatar.component';
 import { IconComponent } from '../shared/icon.component';
@@ -112,7 +113,8 @@ type WorkFilter = 'ALL' | 'COURS' | 'DEVOIR';
               </div>
               <button
                 type="button"
-                (click)="classNotifEnabled.set(!classNotifEnabled())"
+                (click)="toggleClassNotif()"
+                [disabled]="updatingClassNotif()"
                 class="w-11 h-6 rounded-full transition-colors p-0.5 flex items-center"
                 [class]="classNotifEnabled() ? 'bg-[#2454d6] justify-end' : 'bg-slate-300 justify-start'"
                 aria-label="Activer les notifications de la classe"
@@ -139,13 +141,13 @@ type WorkFilter = 'ALL' | 'COURS' | 'DEVOIR';
 
           <!-- Right Stream Feed (8 cols on lg) -->
           <div class="lg:col-span-8 space-y-4">
-            @if (isTeacherView() || canPublish()) {
+            @if (canPublish()) {
               <!-- Teacher / Authorized Publisher announcement composer -->
               <div class="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs">
                 @if (!composerExpanded()) {
                   <button
                     type="button"
-                    (click)="composerExpanded.set(true)"
+                    (click)="openComposer()"
                     class="w-full flex items-center gap-3 text-left"
                   >
                     <app-avatar [name]="auth.fullName() || 'Camille Dupont'" [photoUrl]="auth.photoUrl()" size="medium" />
@@ -156,7 +158,12 @@ type WorkFilter = 'ALL' | 'COURS' | 'DEVOIR';
                 } @else {
                   <form (ngSubmit)="publish()" class="space-y-3">
                     <div class="flex items-center gap-2">
-                      <select name="type" [(ngModel)]="type" class="input !w-36 !text-xs">
+                      <select
+                        name="type"
+                        [(ngModel)]="type"
+                        (ngModelChange)="$event === 'DEVOIR' && refreshMinDate()"
+                        class="input !w-36 !text-xs"
+                      >
                         <option value="ANNONCE">Annonce</option>
                         @if (isTeacherView()) {
                           <option value="COURS">Cours</option>
@@ -180,9 +187,27 @@ type WorkFilter = 'ALL' | 'COURS' | 'DEVOIR';
                     ></textarea>
                     @if (type === 'DEVOIR') {
                       <div class="flex flex-wrap gap-2">
-                        <input name="limite" type="datetime-local" [(ngModel)]="dateLimite" class="input !w-auto !text-xs" />
-                        <input name="bareme" type="number" [(ngModel)]="bareme" placeholder="Barème (ex: 20)" class="input !w-36 !text-xs" />
+                        <input
+                          name="limite"
+                          type="datetime-local"
+                          [(ngModel)]="dateLimite"
+                          [min]="minDateLimite()"
+                          (focus)="refreshMinDate()"
+                          class="input !w-auto !text-xs"
+                        />
+                        <input
+                          name="bareme"
+                          type="number"
+                          [(ngModel)]="bareme"
+                          min="1"
+                          max="1000"
+                          placeholder="Barème (ex: 20)"
+                          class="input !w-36 !text-xs"
+                        />
                       </div>
+                    }
+                    @if (publishError()) {
+                      <p class="text-xs text-red-600">{{ publishError() }}</p>
                     }
                     @if (composerAttachment(); as att) {
                       <div class="inline-flex items-center gap-2 rounded-xl bg-[#eef3ff] border border-blue-200 px-3 py-1.5 text-xs">
@@ -235,15 +260,19 @@ type WorkFilter = 'ALL' | 'COURS' | 'DEVOIR';
                 }
               </div>
             } @else {
-              <!-- Student restricted banner (exact Figma match) -->
+              <!-- Restricted / archived banner -->
               <div class="rounded-2xl bg-[#eef1f6] border border-slate-200/70 px-4 py-3 text-xs text-slate-500">
-                Seuls les enseignants peuvent publier des annonces.
+                {{
+                  c.archivee
+                    ? 'Cette classe est archivée. Les nouvelles publications et remises sont désactivées.'
+                    : 'Seuls les enseignants peuvent publier des annonces.'
+                }}
               </div>
             }
 
             <!-- Publications Feed -->
             @for (p of publications(); track p.id) {
-              <app-publication-card [pub]="p" [isTeacher]="isTeacherView()" (submitted)="onSubmitted($event)" />
+              <app-publication-card [pub]="p" [isTeacher]="isTeacherView()" [archived]="!!c.archivee" (submitted)="onSubmitted($event)" />
             } @empty {
               <div class="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-xs text-slate-400">
                 Aucune publication dans cette classe pour le moment.
@@ -308,7 +337,7 @@ type WorkFilter = 'ALL' | 'COURS' | 'DEVOIR';
                 class="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs placeholder:text-slate-400"
               />
             </div>
-            @if (isTeacherView()) {
+            @if (isTeacherView() && !c.archivee) {
               <button
                 type="button"
                 (click)="openCreateWorkModal()"
@@ -365,7 +394,11 @@ type WorkFilter = 'ALL' | 'COURS' | 'DEVOIR';
 
                 <div class="flex items-center gap-3 shrink-0">
                   @if (item.type === 'DEVOIR') {
-                    @if (mySubmissionsByDevoir()[item.id]) {
+                    @if (isTeacherView()) {
+                      <span class="text-[11px] font-bold rounded-full px-2.5 py-0.5 bg-[#eef3ff] text-[#2454d6]">
+                        {{ allSubmissionsByDevoir()[item.id]?.length ?? 0 }} remise(s)
+                      </span>
+                    } @else if (mySubmissionsByDevoir()[item.id]) {
                       <span class="text-[11px] font-bold rounded-full px-2.5 py-0.5 bg-emerald-50 text-emerald-700">
                         Remis
                       </span>
@@ -388,7 +421,7 @@ type WorkFilter = 'ALL' | 'COURS' | 'DEVOIR';
               <!-- Expanded Details / Submission inside Travaux et devoirs -->
               @if (expandedWorkId() === item.id) {
                 <div class="px-5 pb-5 pt-2 bg-slate-50/50 border-t border-slate-100">
-                  <app-publication-card [pub]="item" [isTeacher]="isTeacherView()" (submitted)="onSubmitted($event)" />
+                  <app-publication-card [pub]="item" [isTeacher]="isTeacherView()" [archived]="!!c.archivee" (submitted)="onSubmitted($event)" />
                 </div>
               }
             </div>
@@ -580,7 +613,13 @@ type WorkFilter = 'ALL' | 'COURS' | 'DEVOIR';
             <form (ngSubmit)="publish()" class="space-y-3">
               <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1">Type</label>
-                <select name="wtype" [(ngModel)]="type" [disabled]="publishing()" class="input !text-xs">
+                <select
+                  name="wtype"
+                  [(ngModel)]="type"
+                  (ngModelChange)="$event === 'DEVOIR' && refreshMinDate()"
+                  [disabled]="publishing()"
+                  class="input !text-xs"
+                >
                   <option value="DEVOIR">Devoir</option>
                   <option value="COURS">Cours</option>
                   <option value="ANNONCE">Annonce</option>
@@ -598,13 +637,24 @@ type WorkFilter = 'ALL' | 'COURS' | 'DEVOIR';
                 <div class="grid grid-cols-2 gap-2">
                   <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">Date limite</label>
-                    <input name="wlimite" type="datetime-local" [(ngModel)]="dateLimite" [disabled]="publishing()" class="input !text-xs" />
+                    <input
+                      name="wlimite"
+                      type="datetime-local"
+                      [(ngModel)]="dateLimite"
+                      [min]="minDateLimite()"
+                      (focus)="refreshMinDate()"
+                      [disabled]="publishing()"
+                      class="input !text-xs"
+                    />
                   </div>
                   <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">Points / Barème</label>
-                    <input name="wbareme" type="number" [(ngModel)]="bareme" [disabled]="publishing()" placeholder="20" class="input !text-xs" />
+                    <input name="wbareme" type="number" [(ngModel)]="bareme" min="1" max="1000" [disabled]="publishing()" placeholder="20" class="input !text-xs" />
                   </div>
                 </div>
+              }
+              @if (publishError()) {
+                <p class="text-xs text-red-600">{{ publishError() }}</p>
               }
               <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1">Pièce jointe (PDF, support, exercice...)</label>
@@ -768,6 +818,7 @@ export class ClassDetailComponent {
   readonly auth = inject(AuthService);
   readonly store = inject(StoreService);
   private readonly fileStorage = inject(FileStorageService);
+  private readonly router = inject(Router);
 
   readonly tabs: { id: ClassTab; label: string }[] = [
     { id: 'STREAM', label: "Fil d'actualité" },
@@ -786,6 +837,7 @@ export class ClassDetailComponent {
   publications = signal<Publication[]>([]);
   canAnnounce = signal(false);
   error = signal('');
+  publishError = signal('');
 
   composerExpanded = signal(false);
   composerAttachment = signal<StoredFileAttachment | null>(null);
@@ -799,6 +851,7 @@ export class ClassDetailComponent {
   createWorkModalOpen = signal(false);
   settingsModalOpen = signal(false);
   classNotifEnabled = signal(true);
+  updatingClassNotif = signal(false);
   copied = signal(false);
 
   /** Submissions loaded for the Notes / Travaux tabs */
@@ -811,9 +864,31 @@ export class ClassDetailComponent {
   dateLimite = '';
   bareme: number | null = null;
 
-  /** Driven by the Enseignant / Étudiant toggle in the navbar so switching switches the class view immediately */
-  isTeacherView = computed(() => this.store.viewRole() === 'ENSEIGNANT');
+  /**
+   * The user's real role in this class (from the membership list). A user holds exactly one role per class,
+   * so the class is always displayed with that role, whatever the navbar toggle says.
+   */
+  myRole = computed<RoleClasse | null>(() => {
+    const uid = this.auth.user()?.uid;
+    if (!uid) return null;
+    return this.members().find((m) => m.utilisateurId === uid)?.role ?? null;
+  });
+  isTeacherView = computed(() => this.myRole() === 'ENSEIGNANT');
   canPublish = computed(() => !this.classe()?.archivee && (this.isTeacherView() || this.canAnnounce()));
+  private lockedRole: RoleClasse | null = null;
+
+  /** Minimum value for deadline pickers (current local time, `yyyy-MM-ddTHH:mm`). */
+  minDateLimite = signal(ClassDetailComponent.nowLocalInput());
+
+  static nowLocalInput(): string {
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  refreshMinDate(): void {
+    this.minDateLimite.set(ClassDetailComponent.nowLocalInput());
+  }
 
   teachers = computed(() => this.members().filter((m) => m.role === 'ENSEIGNANT'));
   students = computed(() => this.members().filter((m) => m.role === 'ETUDIANT'));
@@ -864,7 +939,23 @@ export class ClassDetailComponent {
       this.activeTab.set(this.tabs.some((x) => x.id === t) ? (t as ClassTab) : 'STREAM');
     });
     effect(() => {
-      void this.load(this.id());
+      const id = this.id();
+      untracked(() => void this.load(id));
+    });
+    // Role lock: align the navbar on the real role when entering the class; if the user then switches the
+    // navbar to the other role, leave the class (it cannot be opened with a role the user does not hold).
+    effect(() => {
+      const role = this.myRole();
+      const view = this.store.viewRole();
+      if (!role) return;
+      if (role !== this.lockedRole) {
+        this.lockedRole = role;
+        if (view !== role) untracked(() => this.store.setRole(role));
+        return;
+      }
+      if (view !== role) {
+        void this.router.navigate(['/home']);
+      }
     });
     // Sync live class, member, and publication changes delivered via StoreService's Firebase snapshot listener
     effect(() => {
@@ -917,13 +1008,36 @@ export class ClassDetailComponent {
     this.expandedWorkId.update((curr) => (curr === item.id ? null : item.id));
   }
 
+  openComposer(): void {
+    this.refreshMinDate();
+    this.publishError.set('');
+    this.composerExpanded.set(true);
+  }
+
   openCreateWorkModal(): void {
+    this.refreshMinDate();
+    this.publishError.set('');
     this.type = 'DEVOIR';
     this.titre = '';
     this.contenu = '';
     this.dateLimite = '';
     this.bareme = 20;
     this.createWorkModalOpen.set(true);
+  }
+
+  async toggleClassNotif(): Promise<void> {
+    if (this.updatingClassNotif()) return;
+    const next = !this.classNotifEnabled();
+    this.updatingClassNotif.set(true);
+    this.classNotifEnabled.set(next);
+    try {
+      await this.api.setClassNotifications(this.id(), next);
+    } catch (e) {
+      this.classNotifEnabled.set(!next);
+      this.error.set((e as Error).message);
+    } finally {
+      this.updatingClassNotif.set(false);
+    }
   }
 
   copyCode(code: string): void {
@@ -935,6 +1049,23 @@ export class ClassDetailComponent {
   private async load(id: string): Promise<void> {
     this.error.set('');
     this.loadingClass.set(true);
+    if (this.classe()?.id !== id) {
+      // Switching to another class: forget the previous membership so the role lock is recomputed.
+      this.lockedRole = null;
+      this.classe.set(null);
+      this.members.set([]);
+      this.publications.set([]);
+      this.type = 'ANNONCE';
+      this.titre = '';
+      this.contenu = '';
+      this.dateLimite = '';
+      this.bareme = null;
+      this.publishError.set('');
+      this.composerExpanded.set(false);
+      this.createWorkModalOpen.set(false);
+      this.settingsModalOpen.set(false);
+      this.composerAttachment.set(null);
+    }
     try {
       const [c, m, p, a] = await Promise.all([
         this.api.getClass(id),
@@ -944,6 +1075,9 @@ export class ClassDetailComponent {
       ]);
       this.classe.set(c);
       this.members.set(m);
+      const uid = this.auth.user()?.uid;
+      const mine = m.find((x) => x.utilisateurId === uid);
+      this.classNotifEnabled.set(mine?.notificationsActives !== false);
       this.canAnnounce.set(a.allowed);
       this.publications.set([...p].sort((x, y) => y.datePublication.localeCompare(x.datePublication)));
       void this.loadGradesData();
@@ -962,14 +1096,14 @@ export class ClassDetailComponent {
     const myMap: Record<string, Remise | null> = {};
 
     try {
+      const teacher = this.isTeacherView();
       await Promise.all(
         devoirs.map(async (d) => {
-          const [subs, mine] = await Promise.all([
-            this.api.getSubmissions(d.id).catch(() => [] as Remise[]),
-            this.api.getMySubmission(d.id).catch(() => null),
-          ]);
-          allMap[d.id] = subs;
-          myMap[d.id] = mine;
+          if (teacher) {
+            allMap[d.id] = await this.api.getSubmissions(d.id).catch(() => [] as Remise[]);
+          } else {
+            myMap[d.id] = await this.api.getMySubmission(d.id).catch(() => null);
+          }
         }),
       );
       this.allSubmissionsByDevoir.set(allMap);
@@ -1019,6 +1153,23 @@ export class ClassDetailComponent {
 
   async publish(): Promise<void> {
     if (this.publishing() || this.uploadingPublicationFile() || !this.titre.trim()) return;
+    this.publishError.set('');
+    this.error.set('');
+    if (this.type === 'DEVOIR' && this.dateLimite) {
+      const dt = new Date(this.dateLimite);
+      if (Number.isNaN(dt.getTime()) || dt.getTime() < Date.now() - 60_000) {
+        this.publishError.set('La date limite ne peut pas être antérieure à la date actuelle.');
+        return;
+      }
+    }
+    if (
+      this.type === 'DEVOIR' &&
+      this.bareme !== null &&
+      (Number.isNaN(this.bareme) || this.bareme <= 0 || this.bareme > 1000)
+    ) {
+      this.publishError.set('Le barème doit être compris entre 1 et 1000.');
+      return;
+    }
     this.publishing.set(true);
     try {
       const att = this.composerAttachment();
@@ -1049,7 +1200,11 @@ export class ClassDetailComponent {
       await this.load(this.id());
       void this.store.refresh();
     } catch (e) {
-      this.error.set((e as Error).message);
+      const msg = (e as Error).message;
+      this.publishError.set(msg);
+      if (!this.createWorkModalOpen()) {
+        this.error.set(msg);
+      }
     } finally {
       this.publishing.set(false);
     }

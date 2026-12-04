@@ -1,30 +1,77 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { AuthService } from '../core/auth.service';
+import { AuthService, EmailNotVerifiedError } from '../core/auth.service';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { IconComponent } from '../shared/icon.component';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 @Component({
   selector: 'app-login',
   imports: [FormsModule, RouterLink, IconComponent],
   template: `
     <main class="min-h-screen flex items-center justify-center p-4">
-      <form (ngSubmit)="submit()" class="card w-full max-w-sm space-y-3">
+      <form (ngSubmit)="submit()" class="card w-full max-w-sm space-y-3" novalidate>
         <h1 class="text-2xl font-extrabold text-blue-700">ClassLink</h1>
         <p class="text-sm text-slate-500">{{ mode() === 'login' ? 'Connectez-vous à votre espace' : 'Créez votre compte' }}</p>
         @if (mode() === 'signup') {
-          <input name="prenom" [(ngModel)]="prenom" [disabled]="busy()" placeholder="Prénom" class="input" required />
-          <input name="nom" [(ngModel)]="nom" [disabled]="busy()" placeholder="Nom" class="input" required />
+          <input name="prenom" [(ngModel)]="prenom" [disabled]="busy()" placeholder="Prénom" class="input" required maxlength="50" autocomplete="given-name" />
+          <input name="nom" [(ngModel)]="nom" [disabled]="busy()" placeholder="Nom" class="input" required maxlength="50" autocomplete="family-name" />
         }
-        <input name="email" type="email" [(ngModel)]="email" [disabled]="busy()" placeholder="Email" class="input" required />
-        <input name="pwd" type="password" [(ngModel)]="password" [disabled]="busy()" placeholder="Mot de passe" class="input" required minlength="6" />
+        <input name="email" type="email" [(ngModel)]="email" [disabled]="busy()" placeholder="Email" class="input" required autocomplete="email" />
+        <input
+          name="pwd"
+          type="password"
+          [(ngModel)]="password"
+          [disabled]="busy()"
+          placeholder="Mot de passe"
+          class="input"
+          required
+          minlength="6"
+          [attr.autocomplete]="mode() === 'login' ? 'current-password' : 'new-password'"
+        />
+        @if (mode() === 'signup') {
+          <input
+            name="pwd2"
+            type="password"
+            [(ngModel)]="confirmPassword"
+            [disabled]="busy()"
+            placeholder="Confirmer le mot de passe"
+            class="input"
+            required
+            autocomplete="new-password"
+          />
+        }
+        @if (info()) {
+          <p class="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">{{ info() }}</p>
+        }
         @if (error()) { <p class="text-sm text-red-600">{{ error() }}</p> }
+        @if (canResend()) {
+          <button
+            type="button"
+            class="text-sm text-blue-700 hover:underline disabled:opacity-50 w-full"
+            (click)="resend()"
+            [disabled]="busy()"
+          >
+            Renvoyer l'email d'activation
+          </button>
+        }
         <button type="submit" class="btn w-full" [disabled]="busy()">
           @if (formBusy()) {
             <app-icon name="spinner" [size]="16" />
           }
           <span>{{ mode() === 'login' ? (formBusy() ? 'Connexion...' : 'Se connecter') : (formBusy() ? 'Inscription...' : "S'inscrire") }}</span>
         </button>
+        @if (mode() === 'login') {
+          <button
+            type="button"
+            class="text-xs text-slate-500 hover:underline disabled:opacity-50 w-full"
+            (click)="forgotPassword()"
+            [disabled]="busy()"
+          >
+            Mot de passe oublié ?
+          </button>
+        }
         <div class="flex items-center gap-2 text-xs text-slate-400"><hr class="flex-1" />ou<hr class="flex-1" /></div>
         <button type="button" class="btn-light w-full gap-2" (click)="google()" [disabled]="busy()">
           @if (googleBusy()) {
@@ -55,14 +102,17 @@ export class LoginComponent {
   googleBusy = signal(false);
   busy = computed(() => this.formBusy() || this.googleBusy());
   error = signal('');
+  info = signal('');
+  canResend = signal(false);
   email = '';
   password = '';
+  confirmPassword = '';
   nom = '';
   prenom = '';
 
   async google(): Promise<void> {
     if (this.busy()) return;
-    this.error.set('');
+    this.resetMessages();
     this.googleBusy.set(true);
     try {
       await this.auth.loginWithGoogle();
@@ -76,24 +126,94 @@ export class LoginComponent {
   toggle(): void {
     if (this.busy()) return;
     this.mode.update((m) => (m === 'login' ? 'signup' : 'login'));
-    this.error.set('');
+    this.resetMessages();
+    this.confirmPassword = '';
   }
 
   async submit(): Promise<void> {
     if (this.busy()) return;
-    this.error.set('');
+    this.resetMessages();
+    const email = this.email.trim();
+    if (!email || !EMAIL_RE.test(email)) {
+      this.error.set('Adresse email invalide.');
+      return;
+    }
+    if (!this.password) {
+      this.error.set('Le mot de passe est requis.');
+      return;
+    }
+    if (this.mode() === 'signup') {
+      if (!this.nom.trim() || !this.prenom.trim()) {
+        this.error.set('Nom et prénom requis.');
+        return;
+      }
+      if (this.password.length < 6) {
+        this.error.set('Mot de passe trop faible (6 caractères minimum).');
+        return;
+      }
+      if (this.password !== this.confirmPassword) {
+        this.error.set('Les mots de passe ne correspondent pas.');
+        return;
+      }
+    }
     this.formBusy.set(true);
     try {
       if (this.mode() === 'login') {
-        await this.auth.login(this.email.trim(), this.password);
+        await this.auth.login(email, this.password);
       } else {
-        if (!this.nom.trim() || !this.prenom.trim()) throw new Error('Nom et prénom requis.');
-        await this.auth.signup(this.prenom.trim(), this.nom.trim(), this.email.trim(), this.password);
+        await this.auth.signup(this.prenom.trim(), this.nom.trim(), email, this.password);
+        this.mode.set('login');
+        this.password = this.confirmPassword = '';
+        this.info.set(
+          `Compte créé ! Un email d'activation a été envoyé à ${email}. ` +
+            'Cliquez sur le lien reçu (vérifiez aussi les spams) puis connectez-vous.',
+        );
       }
+    } catch (e) {
+      this.error.set((e as Error).message);
+      this.canResend.set(e instanceof EmailNotVerifiedError && !!this.password);
+    } finally {
+      this.formBusy.set(false);
+    }
+  }
+
+  async resend(): Promise<void> {
+    if (this.busy()) return;
+    this.formBusy.set(true);
+    try {
+      await this.auth.resendVerification(this.email.trim(), this.password);
+      this.error.set('');
+      this.canResend.set(false);
+      this.info.set(`Un nouvel email d'activation a été envoyé à ${this.email.trim()}.`);
     } catch (e) {
       this.error.set((e as Error).message);
     } finally {
       this.formBusy.set(false);
     }
+  }
+
+  async forgotPassword(): Promise<void> {
+    if (this.busy()) return;
+    this.resetMessages();
+    const email = this.email.trim();
+    if (!email || !EMAIL_RE.test(email)) {
+      this.error.set('Saisissez votre adresse email pour réinitialiser le mot de passe.');
+      return;
+    }
+    this.formBusy.set(true);
+    try {
+      await this.auth.resetPassword(email);
+      this.info.set(`Si un compte existe pour ${email}, un email de réinitialisation a été envoyé.`);
+    } catch (e) {
+      this.error.set((e as Error).message);
+    } finally {
+      this.formBusy.set(false);
+    }
+  }
+
+  private resetMessages(): void {
+    this.error.set('');
+    this.info.set('');
+    this.canResend.set(false);
   }
 }

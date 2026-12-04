@@ -112,7 +112,7 @@ import { IconComponent } from '../shared/icon.component';
                       class="absolute right-3 top-11 z-40 w-56 bg-white text-[#182033] rounded-xl shadow-lg border border-slate-200/80 py-1.5"
                       (click)="$event.stopPropagation()"
                     >
-                      @if (store.viewRole() === 'ENSEIGNANT') {
+                      @if (store.roleInClass(c.id) === 'ENSEIGNANT') {
                         <button
                           type="button"
                           (click)="archive(c.id)"
@@ -298,7 +298,7 @@ import { IconComponent } from '../shared/icon.component';
           <form (ngSubmit)="create()" class="space-y-3">
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">Nom de la classe *</label>
-              <input name="nom" [(ngModel)]="nom" [disabled]="creating()" placeholder="Ex: Développement Web" class="input" required />
+              <input name="nom" [(ngModel)]="nom" [disabled]="creating()" placeholder="Ex: Développement Web" class="input" required maxlength="100" />
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">Matière / Catégorie</label>
@@ -390,11 +390,13 @@ export class HomeComponent {
   archivingId = signal<string | null>(null);
 
   openCreateModal(): void {
+    this.nom = this.matiere = this.description = '';
     this.modalError.set('');
     this.createModalOpen.set(true);
   }
 
   openJoinModal(): void {
+    this.code = '';
     this.modalError.set('');
     this.joinModalOpen.set(true);
   }
@@ -475,11 +477,26 @@ export class HomeComponent {
   async create(): Promise<void> {
     if (this.creating() || !this.nom.trim()) return;
     this.modalError.set('');
+    const normalized = this.nom.trim().replace(/\s+/g, ' ').toLowerCase();
+    const duplicate = this.store
+      .classes()
+      .find(
+        (c) =>
+          this.store.roleInClass(c.id) === 'ENSEIGNANT' &&
+          (c.nom ?? '').trim().replace(/\s+/g, ' ').toLowerCase() === normalized,
+      );
+    if (duplicate) {
+      this.modalError.set(
+        `Vous avez déjà une classe nommée "${duplicate.nom}"${duplicate.archivee ? ' (archivée)' : ''}. Choisissez un autre nom.`,
+      );
+      return;
+    }
     this.creating.set(true);
     try {
       const c = await this.api.createClass(this.nom.trim(), this.matiere.trim(), this.description.trim());
       this.createModalOpen.set(false);
       this.nom = this.matiere = this.description = '';
+      this.store.setRole('ENSEIGNANT');
       await this.store.refresh();
       await this.router.navigate(['/classes', c.id]);
     } catch (e) {
@@ -497,6 +514,7 @@ export class HomeComponent {
       const i = await this.api.joinClass(this.code.trim());
       this.joinModalOpen.set(false);
       this.code = '';
+      this.store.setRole('ETUDIANT');
       await this.store.refresh();
       await this.router.navigate(['/classes', i.classeId]);
     } catch (e) {

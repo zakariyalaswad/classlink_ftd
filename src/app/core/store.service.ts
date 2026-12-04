@@ -96,7 +96,7 @@ export class StoreService {
     if (!uid) return all;
     return all.filter((c) => {
       const list = map[c.id];
-      if (!list) return true;
+      if (!list) return false;
       return list.some((m) => m.utilisateurId === uid && m.role === role);
     });
   });
@@ -110,10 +110,16 @@ export class StoreService {
     if (!uid) return all;
     return all.filter((c) => {
       const list = map[c.id];
-      if (!list) return true;
+      if (!list) return false;
       return list.some((m) => m.utilisateurId === uid && m.role === role);
     });
   });
+
+  roleInClass(classId: string): RoleClasse | null {
+    const uid = this.auth.user()?.uid;
+    if (!uid) return null;
+    return (this.membersByClass()[classId] ?? []).find((m) => m.utilisateurId === uid)?.role ?? null;
+  }
 
   private timer: ReturnType<typeof setInterval> | null = null;
   private fallbackClassPollTimer: ReturnType<typeof setInterval> | null = null;

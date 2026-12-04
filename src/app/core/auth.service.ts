@@ -6,6 +6,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -28,8 +30,25 @@ const FIREBASE_ERRORS: Record<string, string> = {
   'auth/popup-blocked': 'La fenêtre Google a été bloquée par le navigateur.',
   'auth/cancelled-popup-request': 'Connexion Google annulée.',
   'auth/unauthorized-domain': "Ce domaine n'est pas autorisé dans Firebase Authentication.",
+  'auth/unauthorized-continue-uri': 'Domaine de redirection non autorisé dans Firebase.',
   'auth/network-request-failed': 'Problème de réseau.',
+  'auth/missing-password': 'Le mot de passe est requis.',
+  'auth/missing-email': "L'adresse email est requise.",
+  'auth/user-disabled': 'Ce compte a été désactivé.',
+  'auth/user-not-found': 'Aucun compte ne correspond à cet email.',
+  'auth/wrong-password': 'Email ou mot de passe incorrect.',
 };
+
+/** Thrown when a user tries to log in before clicking the activation link received by email. */
+export class EmailNotVerifiedError extends Error {
+  constructor(readonly email: string) {
+    super(
+      `Votre adresse email${email ? ' (' + email + ')' : ''} n'est pas encore vérifiée. ` +
+        "Cliquez sur le lien d'activation reçu par email (pensez à vérifier les spams).",
+    );
+    this.name = 'EmailNotVerifiedError';
+  }
+}
 
 /** Firebase Authentication (email/password & Google) + application profile held by the API. */
 @Injectable({ providedIn: 'root' })
@@ -47,12 +66,15 @@ export class AuthService {
   readonly ready: Promise<void>;
 
   constructor() {
+    this.auth.languageCode = 'fr';
     let first = true;
     this.ready = new Promise((resolve) => {
       onAuthStateChanged(this.auth, async (u) => {
-        this.user.set(u);
-        if (u) {
-          await this.loadProfile(u).catch(() => undefined);
+        // An account whose email is not verified yet is treated as signed out: it cannot access ClassLink.
+        const allowed = u && u.emailVerified ? u : null;
+        this.user.set(allowed);
+        if (allowed) {
+          await this.loadProfile(allowed).catch(() => undefined);
         } else {
           this.profile.set(null);
         }
@@ -88,10 +110,15 @@ export class AuthService {
   }
 
   async login(email: string, password: string): Promise<void> {
+    let cred;
     try {
-      await signInWithEmailAndPassword(this.auth, email, password);
+      cred = await signInWithEmailAndPassword(this.auth, email, password);
     } catch (e) {
       throw this.friendly(e);
+    }
+    if (!cred.user.emailVerified) {
+      await signOut(this.auth);
+      throw new EmailNotVerifiedError(email);
     }
     await this.settled();
     await this.router.navigateByUrl('/home');
@@ -100,24 +127,90 @@ export class AuthService {
   async loginWithGoogle(): Promise<void> {
     try {
       const cred = await signInWithPopup(this.auth, new GoogleAuthProvider());
+      if (!cred.user.emailVerified) {
+        await signOut(this.auth);
+        throw new EmailNotVerifiedError(cred.user.email ?? '');
+      }
       this.user.set(cred.user);
       await this.loadProfile(cred.user);
     } catch (e) {
+      if (e instanceof EmailNotVerifiedError) throw e;
       throw this.friendly(e);
     }
     await this.router.navigateByUrl('/home');
   }
 
+  /**
+   * Creates the Firebase account + application profile, sends the activation email and signs out:
+   * the user must click the link received by email before being able to log in.
+   */
   async signup(prenom: string, nom: string, email: string, password: string): Promise<void> {
     try {
       const cred = await createUserWithEmailAndPassword(this.auth, email, password);
       await updateProfile(cred.user, { displayName: `${prenom} ${nom}` });
-      this.user.set(cred.user);
-      this.profile.set(await this.api.register(nom, prenom));
+      // Send the activation email first so a transient API error cannot prevent verification delivery
+      // (first verified login will still register the profile via loadProfile).
+      await this.sendVerificationEmailSafe(cred.user);
+      await this.api.register(nom, prenom).catch(() => undefined);
     } catch (e) {
       throw this.friendly(e);
+    } finally {
+      if (this.auth.currentUser && !this.auth.currentUser.emailVerified) {
+        await signOut(this.auth).catch(() => undefined);
+      }
     }
-    await this.router.navigateByUrl('/home');
+  }
+
+  /** Re-sends the activation email (requires the credentials, since the account is not signed in). */
+  async resendVerification(email: string, password: string): Promise<void> {
+    try {
+      const cred = await signInWithEmailAndPassword(this.auth, email, password);
+      if (cred.user.emailVerified) {
+        await signOut(this.auth);
+        return;
+      }
+      await this.sendVerificationEmailSafe(cred.user);
+    } catch (e) {
+      throw this.friendly(e);
+    } finally {
+      if (this.auth.currentUser && !this.auth.currentUser.emailVerified) {
+        await signOut(this.auth).catch(() => undefined);
+      }
+    }
+  }
+
+  async resetPassword(email: string): Promise<void> {
+    try {
+      await sendPasswordResetEmail(this.auth, email, this.verificationSettings());
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code === 'auth/unauthorized-continue-uri' || code === 'auth/invalid-continue-uri') {
+        try {
+          await sendPasswordResetEmail(this.auth, email);
+          return;
+        } catch (fallbackErr) {
+          throw this.friendly(fallbackErr);
+        }
+      }
+      throw this.friendly(e);
+    }
+  }
+
+  private async sendVerificationEmailSafe(user: User): Promise<void> {
+    try {
+      await sendEmailVerification(user, this.verificationSettings());
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code === 'auth/unauthorized-continue-uri' || code === 'auth/invalid-continue-uri') {
+        await sendEmailVerification(user);
+        return;
+      }
+      throw e;
+    }
+  }
+
+  private verificationSettings() {
+    return { url: `${window.location.origin}/login`, handleCodeInApp: false };
   }
 
   async logout(): Promise<void> {

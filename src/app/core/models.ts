@@ -42,6 +42,7 @@ export interface Inscription {
   utilisateurId: string;
   classeId: string;
   role: RoleClasse;
+  notificationsActives?: boolean | null;
   nomUtilisateur: string;
   prenomUtilisateur: string;
   emailUtilisateur: string;

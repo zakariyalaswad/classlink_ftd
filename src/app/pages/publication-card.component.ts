@@ -52,7 +52,7 @@ interface PreviewModalData {
               }
             </div>
             <p class="text-xs text-slate-400">
-              Enseignant(e) · {{ pub().datePublication | date: 'dd MMM à HH:mm' }}
+              {{ authorRoleLabel() }} · {{ pub().datePublication | date: 'dd MMM à HH:mm' }}
               @if (pub().dateLimite) {
                 · <span class="text-orange-600 font-semibold">Échéance : {{ pub().dateLimite | date: 'dd MMM à HH:mm' }}</span>
               }
@@ -177,21 +177,24 @@ interface PreviewModalData {
                   <input
                     [name]="'n' + r.id"
                     type="number"
+                    [min]="0"
+                    [max]="pub().bareme || 20"
+                    step="0.5"
                     [(ngModel)]="grades[r.id]"
-                    [disabled]="gradingId() === r.id"
+                    [disabled]="archived() || gradingId() === r.id"
                     placeholder="Note"
                     class="input !w-24 !py-1.5 !text-xs"
                   />
                   <input
                     [name]="'c' + r.id"
                     [(ngModel)]="corrections[r.id]"
-                    [disabled]="gradingId() === r.id"
+                    [disabled]="archived() || gradingId() === r.id"
                     placeholder="Commentaire de correction"
                     class="input flex-1 min-w-40 !py-1.5 !text-xs"
                   />
                   <button
                     type="submit"
-                    [disabled]="gradingId() !== null || grades[r.id] == null"
+                    [disabled]="archived() || gradingId() !== null || grades[r.id] == null"
                     class="btn !py-1.5 !px-3 !text-xs"
                   >
                     @if (gradingId() === r.id) {
@@ -243,6 +246,15 @@ interface PreviewModalData {
                 }
               </div>
             }
+            @if (archived()) {
+              <p class="text-xs text-slate-500 bg-slate-50 border border-slate-200/70 rounded-xl px-3 py-2">
+                Cette classe est archivée : les remises sont fermées.
+              </p>
+            } @else if (mine()?.note != null) {
+              <p class="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200/70 rounded-xl px-3 py-2">
+                Ce devoir a déjà été noté : la remise ne peut plus être modifiée.
+              </p>
+            } @else {
             <form (ngSubmit)="submit()" class="space-y-2.5">
               <textarea
                 name="t"
@@ -298,6 +310,7 @@ interface PreviewModalData {
                 </button>
               </div>
             </form>
+            }
           }
         </div>
       }
@@ -430,6 +443,7 @@ interface PreviewModalData {
 export class PublicationCardComponent implements OnInit {
   readonly pub = input.required<Publication>();
   readonly isTeacher = input.required<boolean>();
+  readonly archived = input<boolean>(false);
   readonly submitted = output<Remise>();
   private readonly api = inject(ApiService);
   readonly auth = inject(AuthService);
@@ -457,6 +471,13 @@ export class PublicationCardComponent implements OnInit {
 
   cleanBody = computed(() => this.cleanText(this.pub().contenu ?? ''));
   pubAttachments = computed(() => this.parseAttachments(this.pub().contenu ?? ''));
+  authorRoleLabel = computed(() => {
+    const members = this.store.membersByClass()[this.pub().classeId] ?? [];
+    const m = members.find((x) => x.utilisateurId === this.pub().auteurId);
+    if (m?.role === 'ETUDIANT') return 'Étudiant(e)';
+    if (m?.role === 'ENSEIGNANT') return 'Enseignant(e)';
+    return this.pub().type === 'ANNONCE' ? 'Membre' : 'Enseignant(e)';
+  });
 
   ngOnInit(): void {
     void this.api
@@ -661,10 +682,17 @@ export class PublicationCardComponent implements OnInit {
 
   async grade(r: Remise): Promise<void> {
     const note = this.grades[r.id];
-    if (note == null || this.gradingId()) return;
+    if (note == null || this.gradingId() || this.archived()) return;
+    const max = this.pub().bareme || 20;
+    const num = Number(note);
+    if (Number.isNaN(num) || num < 0 || num > max) {
+      this.error.set(`La note doit être comprise entre 0 et ${max}.`);
+      return;
+    }
+    this.error.set('');
     this.gradingId.set(r.id);
     try {
-      const updated = await this.api.grade(r.id, Number(note), this.corrections[r.id] ?? '');
+      const updated = await this.api.grade(r.id, num, this.corrections[r.id] ?? '');
       this.submissions.update((l) => l.map((x) => (x.id === r.id ? updated : x)));
     } catch (e) {
       this.error.set((e as Error).message);

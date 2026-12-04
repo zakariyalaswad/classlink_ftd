@@ -92,28 +92,34 @@ import { IconComponent } from '../shared/icon.component';
                 </p>
               </div>
 
-              <!-- Actions: Désarchiver | Supprimer -->
+              <!-- Actions: Désarchiver | Supprimer (Enseignant uniquement) -->
               <div class="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  (click)="unarchive(c)"
-                  [disabled]="unarchivingId() !== null || deleting()"
-                  class="flex-1 bg-[#eef3ff] hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed text-[#2454d6] font-bold text-xs rounded-xl px-3 py-2 inline-flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  @if (unarchivingId() === c.id) {
-                    <app-icon name="spinner" [size]="14" />
-                  }
-                  <span>{{ unarchivingId() === c.id ? 'Restauration...' : 'Désarchiver' }}</span>
-                </button>
-                <button
-                  type="button"
-                  (click)="openDeleteModal(c)"
-                  [disabled]="unarchivingId() !== null || deleting()"
-                  class="bg-red-50 hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed text-red-600 font-bold text-xs rounded-xl px-3 py-2 inline-flex items-center gap-1.5 transition-colors"
-                  title="Supprimer définitivement"
-                >
-                  <app-icon name="trash" [size]="14" /> Supprimer
-                </button>
+                @if (store.roleInClass(c.id) === 'ENSEIGNANT') {
+                  <button
+                    type="button"
+                    (click)="unarchive(c)"
+                    [disabled]="unarchivingId() !== null || deleting()"
+                    class="flex-1 bg-[#eef3ff] hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed text-[#2454d6] font-bold text-xs rounded-xl px-3 py-2 inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    @if (unarchivingId() === c.id) {
+                      <app-icon name="spinner" [size]="14" />
+                    }
+                    <span>{{ unarchivingId() === c.id ? 'Restauration...' : 'Désarchiver' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    (click)="openDeleteModal(c)"
+                    [disabled]="unarchivingId() !== null || deleting()"
+                    class="bg-red-50 hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed text-red-600 font-bold text-xs rounded-xl px-3 py-2 inline-flex items-center gap-1.5 transition-colors"
+                    title="Supprimer définitivement"
+                  >
+                    <app-icon name="trash" [size]="14" /> Supprimer
+                  </button>
+                } @else {
+                  <p class="text-[11px] text-slate-400 font-medium">
+                    Classe archivée par l'enseignant (lecture seule)
+                  </p>
+                }
               </div>
             </div>
           </div>

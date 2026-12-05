@@ -14,10 +14,8 @@ import { AuthService } from '../core/auth.service';
           La page demandée n'existe pas ou l'URL est incomplète.
         </p>
         <div class="flex flex-col gap-2 pt-2">
-          @if (auth.isEmailVerified()) {
+          @if (auth.isAuthenticated()) {
             <a routerLink="/home" class="btn w-full">Retour à mes classes</a>
-          } @else if (auth.isUnverifiedAuthenticated()) {
-            <a routerLink="/verify-email" class="btn w-full">Vérifier mon email</a>
           } @else {
             <a routerLink="/login" class="btn w-full">Se connecter</a>
           }

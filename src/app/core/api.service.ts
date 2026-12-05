@@ -39,14 +39,13 @@ export class ApiService {
 
   // --- profile
   register(nom: string, prenom: string) { return this.post<Utilisateur>('/auth/register', { nom, prenom }); }
-  forgotPassword(email: string) { return this.post<{ message: string }>('/auth/forgot-password', { email }); }
   me() { return this.get<Utilisateur>('/auth/me'); }
   updateProfile(nom: string, prenom: string, photoUrl?: string | null) {
     return this.put<Utilisateur>('/users/profile', { nom, prenom, photoUrl });
   }
   getPreferences() { return this.get<PreferenceNotification[]>('/users/preferences'); }
-  updatePreference(type: TypeNotification, dansApplication: boolean, parEmail: boolean) {
-    return this.put<PreferenceNotification>('/users/preferences', { type, dansApplication, parEmail });
+  updatePreference(type: TypeNotification, dansApplication: boolean) {
+    return this.put<PreferenceNotification>('/users/preferences', { type, dansApplication });
   }
 
   // --- classes

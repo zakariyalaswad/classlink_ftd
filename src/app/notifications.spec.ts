@@ -28,8 +28,6 @@ describe('ClassLink Notifications System (StoreService & NotificationsComponent)
         lienCible: '/classes/class-1?tab=WORK',
         dateCreation: '2026-11-28T10:00:00',
         dateLecture: null,
-        emailStatus: 'SENT',
-        destinataireEmail: 'student@classlink.test',
       },
       {
         id: 'notif-2',
@@ -42,8 +40,6 @@ describe('ClassLink Notifications System (StoreService & NotificationsComponent)
         lienCible: '/classes/class-2',
         dateCreation: '2026-11-27T09:00:00',
         dateLecture: '2026-11-27T12:00:00',
-        emailStatus: 'SENT',
-        destinataireEmail: 'student@classlink.test',
       },
     ];
 

@@ -7,14 +7,12 @@ export const authGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
   const router = inject(Router);
   await auth.ready;
-  if (auth.isEmailVerified()) return true;
-  if (auth.isUnverifiedAuthenticated()) return router.createUrlTree(['/verify-email']);
-  return router.createUrlTree(['/login']);
+  return auth.isAuthenticated() ? true : router.createUrlTree(['/login']);
 };
 
 export const guestGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
   const router = inject(Router);
   await auth.ready;
-  return auth.isEmailVerified() ? router.createUrlTree(['/home']) : true;
+  return auth.isAuthenticated() ? router.createUrlTree(['/home']) : true;
 };

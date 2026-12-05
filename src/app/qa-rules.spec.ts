@@ -2,7 +2,7 @@ import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { ApiService } from './core/api.service';
-import { AuthService, EmailNotVerifiedError } from './core/auth.service';
+import { AuthService } from './core/auth.service';
 import { Classe, Inscription, Publication, Remise, Utilisateur } from './core/models';
 import { StoreService } from './core/store.service';
 import { ArchivedClassesComponent } from './pages/archived-classes.component';
@@ -61,11 +61,7 @@ describe('ClassLink QA Business Rules', () => {
   let authStub: jasmine.SpyObj<AuthService> & {
     user: ReturnType<typeof signal<{ uid: string } | null>>;
     profile: ReturnType<typeof signal<Utilisateur | null>>;
-    resendCooldownSeconds: ReturnType<typeof signal<number>>;
     isAuthenticated: ReturnType<typeof signal<boolean>>;
-    isEmailVerified: ReturnType<typeof signal<boolean>>;
-    isUnverifiedAuthenticated: ReturnType<typeof signal<boolean>>;
-    pendingVerificationEmail: ReturnType<typeof signal<string>>;
   };
 
   beforeEach(() => {
@@ -99,12 +95,8 @@ describe('ClassLink QA Business Rules', () => {
     apiSpy.getNotifications.and.resolveTo([]);
 
     const authMethods = jasmine.createSpyObj<AuthService>('AuthService', [
-      'login',
       'loginWithGoogle',
-      'signup',
-      'resendVerification',
-      'refreshVerificationStatus',
-      'resetPassword',
+      'logout',
       'fullName',
       'photoUrl',
     ]);
@@ -119,11 +111,7 @@ describe('ClassLink QA Business Rules', () => {
         prenom: 'Alice',
         email: 'alice@classlink.test',
       }),
-      resendCooldownSeconds: signal(0),
       isAuthenticated: signal(true),
-      isEmailVerified: signal(true),
-      isUnverifiedAuthenticated: signal(false),
-      pendingVerificationEmail: signal(''),
     });
   });
 
@@ -394,55 +382,9 @@ describe('ClassLink QA Business Rules', () => {
     });
   });
 
-  describe('Email verification flow (LoginComponent)', () => {
-    it('navigates to /verify-email after signup and shows resend option for unverified login without password dependency', async () => {
-      authStub.signup.and.resolveTo();
-      authStub.login.and.rejectWith(new EmailNotVerifiedError('nouveau@gmail.com'));
-
-      await TestBed.configureTestingModule({
-        imports: [LoginComponent],
-        providers: [
-          provideZonelessChangeDetection(),
-          provideRouter([]),
-          { provide: AuthService, useValue: authStub },
-        ],
-      }).compileComponents();
-
-      const router = TestBed.inject(Router);
-      const navSpy = spyOn(router, 'navigate').and.resolveTo(true);
-
-      const fixture = TestBed.createComponent(LoginComponent);
-      const comp = fixture.componentInstance;
-
-      // Signup flow
-      comp.mode.set('signup');
-      comp.prenom = 'Sara';
-      comp.nom = 'Benali';
-      comp.email = 'sara.benali@gmail.com';
-      comp.password = 'Secret123';
-      comp.confirmPassword = 'Secret123';
-      await comp.submit();
-      fixture.detectChanges();
-
-      expect(authStub.signup).toHaveBeenCalledWith('Sara', 'Benali', 'sara.benali@gmail.com', 'Secret123');
-      expect(comp.password).toBe('');
-      expect(comp.confirmPassword).toBe('');
-      expect(navSpy).toHaveBeenCalledWith(['/verify-email'], { queryParams: { registered: '1' } });
-
-      // Login rejected when email not verified (even if password is cleared afterwards)
-      comp.mode.set('login');
-      comp.email = 'nouveau@gmail.com';
-      comp.password = 'Secret123';
-      await comp.submit();
-      comp.password = '';
-      fixture.detectChanges();
-
-      expect(comp.error()).toContain("n'est pas encore vérifiée");
-      expect(comp.canResend()).toBeTrue();
-    });
-
-    it('opens Mot de passe oublié mode, sends reset email, and returns to login', async () => {
-      authStub.resetPassword.and.resolveTo();
+  describe('Google-only login flow (LoginComponent)', () => {
+    it('renders only Google sign-in button with no email/password fields and displays errors', async () => {
+      authStub.loginWithGoogle.and.rejectWith(new Error('Connexion Google annulée.'));
 
       await TestBed.configureTestingModule({
         imports: [LoginComponent],
@@ -457,23 +399,15 @@ describe('ClassLink QA Business Rules', () => {
       const comp = fixture.componentInstance;
       fixture.detectChanges();
 
-      comp.email = 'zakariyalaswad@gmail.com';
-      comp.openForgotMode();
-      fixture.detectChanges();
-
-      expect(comp.mode()).toBe('forgot');
       const el = fixture.nativeElement as HTMLElement;
-      expect(el.textContent).toContain("Envoyer l'email de réinitialisation");
+      expect(el.querySelector('input')).toBeNull();
+      expect(el.textContent).toContain('Continuer avec Google');
 
-      await comp.submit();
+      await comp.google();
       fixture.detectChanges();
 
-      expect(authStub.resetPassword).toHaveBeenCalledWith('zakariyalaswad@gmail.com');
-      expect(comp.info()).toContain('réinitialisation');
-
-      comp.backToLogin();
-      fixture.detectChanges();
-      expect(comp.mode()).toBe('login');
+      expect(authStub.loginWithGoogle).toHaveBeenCalledTimes(1);
+      expect(comp.error()).toBe('Connexion Google annulée.');
     });
   });
 

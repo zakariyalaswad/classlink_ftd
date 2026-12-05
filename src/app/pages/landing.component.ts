@@ -12,12 +12,10 @@ import { RouterLink } from '@angular/router';
           <span class="text-[19px] font-extrabold tracking-tight">ClassLink</span>
         </a>
         <nav class="flex items-center gap-2">
-          <a routerLink="/login" class="text-sm font-bold px-4 py-2 rounded-xl hover:bg-white">Se connecter</a>
           <a
             routerLink="/login"
-            [queryParams]="{ mode: 'signup' }"
             class="text-sm font-bold px-4 py-2 rounded-xl bg-[#2454d6] hover:bg-[#1d46b8] text-white"
-            >S'inscrire</a
+            >Continuer avec Google</a
           >
         </nav>
       </header>
@@ -39,12 +37,8 @@ import { RouterLink } from '@angular/router';
           <div class="flex flex-wrap gap-3 mt-7">
             <a
               routerLink="/login"
-              [queryParams]="{ mode: 'signup' }"
               class="bg-[#2454d6] hover:bg-[#1d46b8] text-white font-bold text-sm rounded-xl px-6 py-3 shadow-xs"
-              >Commencer gratuitement</a
-            >
-            <a routerLink="/login" class="bg-white border border-slate-200 font-bold text-sm rounded-xl px-6 py-3 hover:bg-slate-50"
-              >J'ai déjà un compte</a
+              >Commencer avec Google</a
             >
           </div>
         </div>

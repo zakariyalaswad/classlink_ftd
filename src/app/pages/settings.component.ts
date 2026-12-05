@@ -10,7 +10,6 @@ interface NotificationRow {
   type: string;
   label: string;
   dansApplication: boolean;
-  parEmail: boolean;
 }
 
 const NOTIFICATION_LABELS: Record<string, string> = {
@@ -35,7 +34,7 @@ const NOTIFICATION_LABELS: Record<string, string> = {
         </p>
         <h1 class="text-2xl md:text-3xl font-extrabold text-[#182033]">Paramètres du compte</h1>
         <p class="text-sm text-slate-500 mt-1">
-          Gérez vos informations et vos préférences personnelles.
+          Gérez vos informations et vos préférences de notifications dans l'application.
         </p>
       </div>
 
@@ -137,67 +136,19 @@ const NOTIFICATION_LABELS: Record<string, string> = {
               <label class="block text-xs font-bold text-[#182033] mb-1.5">Adresse email</label>
               <input
                 type="email"
-                [value]="auth.profile()?.email || auth.user()?.email || 'camille.dupont@exemple.fr'"
+                [value]="auth.profile()?.email || auth.user()?.email || ''"
                 disabled
                 class="w-full rounded-xl border border-slate-200 bg-[#f3f5f9] px-3.5 py-2.5 text-xs text-slate-500 cursor-not-allowed"
               />
               <p class="text-[11px] text-slate-400 mt-1.5">
-                L'adresse email ne peut pas être modifiée dans ce prototype.
+                Adresse email associée à votre compte Google.
               </p>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- SECTION 2: SÉCURITÉ -->
-      <section class="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs">
-        <div class="flex items-center gap-3.5 pb-4 border-b border-slate-100">
-          <div class="w-10 h-10 rounded-xl bg-[#eef3ff] text-[#2454d6] flex items-center justify-center shrink-0">
-            <app-icon name="gear" [size]="18" />
-          </div>
-          <div>
-            <h2 class="text-base font-extrabold text-[#182033]">Sécurité</h2>
-            <p class="text-xs text-slate-400">
-              Le changement de mot de passe est simulé et aucun mot de passe n'est enregistré.
-            </p>
-          </div>
-        </div>
-
-        <div class="mt-5 grid sm:grid-cols-3 gap-4">
-          <div>
-            <label class="block text-xs font-bold text-[#182033] mb-1.5">Mot de passe actuel</label>
-            <input
-              type="password"
-              name="currentPwd"
-              [(ngModel)]="currentPassword"
-              [disabled]="saving()"
-              class="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-[#182033] focus:border-[#2454d6]"
-            />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-[#182033] mb-1.5">Nouveau mot de passe</label>
-            <input
-              type="password"
-              name="newPwd"
-              [(ngModel)]="newPassword"
-              [disabled]="saving()"
-              class="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-[#182033] focus:border-[#2454d6]"
-            />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-[#182033] mb-1.5">Confirmation</label>
-            <input
-              type="password"
-              name="confirmPwd"
-              [(ngModel)]="confirmPassword"
-              [disabled]="saving()"
-              class="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-[#182033] focus:border-[#2454d6]"
-            />
-          </div>
-        </div>
-      </section>
-
-      <!-- SECTION 3: NOTIFICATIONS -->
+      <!-- SECTION 2: NOTIFICATIONS (IN-APP) -->
       <section class="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs">
         <div class="flex items-center justify-between gap-3.5 pb-4">
           <div class="flex items-center gap-3.5">
@@ -206,7 +157,7 @@ const NOTIFICATION_LABELS: Record<string, string> = {
             </div>
             <div>
               <h2 class="text-base font-extrabold text-[#182033]">Notifications</h2>
-              <p class="text-xs text-slate-400">Choisissez comment vous souhaitez être alerté(e).</p>
+              <p class="text-xs text-slate-400">Choisissez les alertes affichées dans ClassLink.</p>
             </div>
           </div>
           @if (updatingPrefKey()) {
@@ -220,21 +171,18 @@ const NOTIFICATION_LABELS: Record<string, string> = {
         <div class="mt-2 rounded-xl border border-slate-200/80 overflow-hidden">
           <!-- Table Header -->
           <div class="grid grid-cols-12 bg-[#f8f9fc] px-4 py-3 text-[11px] font-bold text-slate-500 border-b border-slate-200/70">
-            <div class="col-span-6 sm:col-span-8">Type de notification</div>
-            <div class="col-span-3 sm:col-span-2 text-center">Dans l'application</div>
-            <div class="col-span-3 sm:col-span-2 text-center">
-              Par email
-            </div>
+            <div class="col-span-8 sm:col-span-9">Type de notification</div>
+            <div class="col-span-4 sm:col-span-3 text-center">Dans l'application</div>
           </div>
 
           <!-- Notification Rows -->
           <div class="divide-y divide-slate-100">
             @for (row of rows(); track row.type) {
               <div class="grid grid-cols-12 items-center px-4 py-3.5 text-xs">
-                <div class="col-span-6 sm:col-span-8 font-medium text-[#182033]">
+                <div class="col-span-8 sm:col-span-9 font-medium text-[#182033]">
                   {{ row.label }}
                 </div>
-                <div class="col-span-3 sm:col-span-2 flex justify-center">
+                <div class="col-span-4 sm:col-span-3 flex justify-center">
                   <button
                     type="button"
                     (click)="toggleApp(row)"
@@ -242,18 +190,6 @@ const NOTIFICATION_LABELS: Record<string, string> = {
                     class="w-10 h-5 rounded-full transition-colors p-0.5 flex items-center disabled:opacity-50 disabled:cursor-not-allowed"
                     [class]="row.dansApplication ? 'bg-[#2454d6] justify-end' : 'bg-slate-300 justify-start'"
                     [attr.aria-label]="row.label + ' dans l application'"
-                  >
-                    <span class="w-4 h-4 rounded-full bg-white shadow-2xs block"></span>
-                  </button>
-                </div>
-                <div class="col-span-3 sm:col-span-2 flex justify-center">
-                  <button
-                    type="button"
-                    (click)="toggleEmail(row)"
-                    [disabled]="updatingPrefKey() !== null || saving()"
-                    class="w-10 h-5 rounded-full transition-colors p-0.5 flex items-center disabled:opacity-50 disabled:cursor-not-allowed"
-                    [class]="row.parEmail ? 'bg-[#2454d6] justify-end' : 'bg-slate-300 justify-start'"
-                    [attr.aria-label]="row.label + ' par email'"
                   >
                     <span class="w-4 h-4 rounded-full bg-white shadow-2xs block"></span>
                   </button>
@@ -301,9 +237,6 @@ export class SettingsComponent implements OnInit {
   nom = '';
   photoDataUrl = signal<string | null>(null);
   uploadingPhoto = signal(false);
-  currentPassword = '';
-  newPassword = '';
-  confirmPassword = '';
 
   rows = signal<NotificationRow[]>([]);
 
@@ -346,15 +279,18 @@ export class SettingsComponent implements OnInit {
   }
 
   private async loadPreferences(): Promise<void> {
-    const prefs = await this.api.getPreferences().catch(() => [] as PreferenceNotification[]);
-    this.rows.set(
-      prefs.map((p) => ({
-        type: p.type,
-        label: NOTIFICATION_LABELS[p.type] || p.type,
-        dansApplication: Boolean(p.dansApplication),
-        parEmail: Boolean(p.parEmail),
-      })),
-    );
+    try {
+      const prefs = await this.api.getPreferences();
+      this.rows.set(
+        prefs.map((p: PreferenceNotification) => ({
+          type: p.type,
+          label: NOTIFICATION_LABELS[p.type] || p.type,
+          dansApplication: Boolean(p.dansApplication),
+        })),
+      );
+    } catch (e) {
+      this.err.set((e as Error).message || 'Impossible de charger vos préférences.');
+    }
   }
 
   initials(): string {
@@ -403,31 +339,19 @@ export class SettingsComponent implements OnInit {
 
   async toggleApp(row: NotificationRow): Promise<void> {
     if (this.updatingPrefKey() || this.saving()) return;
+    this.err.set('');
     const nextVal = !row.dansApplication;
     this.updatingPrefKey.set(`${row.type}:app`);
     this.rows.update((list) =>
       list.map((r) => (r.type === row.type ? { ...r, dansApplication: nextVal } : r)),
     );
     try {
-      await this.api.updatePreference(row.type, nextVal, row.parEmail);
-    } catch {
-      /* keep optimistic or reload on reset */
-    } finally {
-      this.updatingPrefKey.set(null);
-    }
-  }
-
-  async toggleEmail(row: NotificationRow): Promise<void> {
-    if (this.updatingPrefKey() || this.saving()) return;
-    const nextVal = !row.parEmail;
-    this.updatingPrefKey.set(`${row.type}:email`);
-    this.rows.update((list) =>
-      list.map((r) => (r.type === row.type ? { ...r, parEmail: nextVal } : r)),
-    );
-    try {
-      await this.api.updatePreference(row.type, row.dansApplication, nextVal);
-    } catch {
-      /* keep optimistic or reload on reset */
+      await this.api.updatePreference(row.type, nextVal);
+    } catch (e) {
+      this.rows.update((list) =>
+        list.map((r) => (r.type === row.type ? { ...r, dansApplication: row.dansApplication } : r)),
+      );
+      this.err.set((e as Error).message || 'Impossible de mettre à jour cette préférence.');
     } finally {
       this.updatingPrefKey.set(null);
     }
@@ -439,9 +363,6 @@ export class SettingsComponent implements OnInit {
     this.err.set('');
     this.resetting.set(true);
     try {
-      this.currentPassword = '';
-      this.newPassword = '';
-      this.confirmPassword = '';
       this.loadFromProfile();
       await this.loadPreferences();
     } finally {
@@ -453,10 +374,6 @@ export class SettingsComponent implements OnInit {
     if (this.saving() || this.resetting() || this.uploadingPhoto()) return;
     this.msg.set('');
     this.err.set('');
-    if (this.newPassword && this.newPassword !== this.confirmPassword) {
-      this.err.set('La confirmation du mot de passe ne correspond pas.');
-      return;
-    }
     this.saving.set(true);
     try {
       await this.auth.updateProfile(
@@ -465,13 +382,8 @@ export class SettingsComponent implements OnInit {
         this.photoDataUrl(),
       );
       await Promise.all(
-        this.rows().map((r) =>
-          this.api.updatePreference(r.type, r.dansApplication, r.parEmail).catch(() => undefined),
-        ),
+        this.rows().map((r) => this.api.updatePreference(r.type, r.dansApplication)),
       );
-      this.currentPassword = '';
-      this.newPassword = '';
-      this.confirmPassword = '';
       this.msg.set('Vos paramètres et votre photo de profil ont été enregistrés.');
     } catch (e) {
       this.err.set((e as Error).message);

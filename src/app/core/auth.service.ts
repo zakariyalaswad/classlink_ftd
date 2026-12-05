@@ -215,8 +215,14 @@ export class AuthService implements OnDestroy {
         await this.adapter.getIdToken(u, true).catch(() => undefined);
       }
       this.clearResendCooldown();
-      this.user.set(u);
-      await this.loadProfile(u).catch(() => undefined);
+      try {
+        await this.loadProfile(u);
+        this.user.set(u);
+      } catch {
+        // Do not unlock the application if the verified user's ClassLink profile could not be loaded/created.
+        this.user.set(null);
+        this.profile.set(null);
+      }
     } else {
       this.user.set(null);
       this.profile.set(null);
@@ -278,8 +284,8 @@ export class AuthService implements OnDestroy {
 
     await this.adapter.getIdToken(freshUser, true);
     this.clearResendCooldown();
+    await this.loadProfile(freshUser);
     this.user.set(freshUser);
-    await this.loadProfile(freshUser).catch(() => undefined);
     await this.settled();
     await this.router.navigateByUrl('/home');
   }
@@ -300,8 +306,8 @@ export class AuthService implements OnDestroy {
 
       await this.adapter.getIdToken(freshUser, true);
       this.clearResendCooldown();
-      this.user.set(freshUser);
       await this.loadProfile(freshUser);
+      this.user.set(freshUser);
     } catch (e) {
       if (e instanceof EmailNotVerifiedError) throw e;
       throw this.friendly(e);
@@ -359,8 +365,8 @@ export class AuthService implements OnDestroy {
     if (refreshed.emailVerified) {
       await this.adapter.getIdToken(refreshed, true);
       this.clearResendCooldown();
+      await this.loadProfile(refreshed);
       this.user.set(refreshed);
-      await this.loadProfile(refreshed).catch(() => undefined);
       return { authenticated: true, verified: true, email: refreshed.email ?? '' };
     }
 
@@ -394,8 +400,8 @@ export class AuthService implements OnDestroy {
       if (refreshed.emailVerified) {
         await this.adapter.getIdToken(refreshed, true);
         this.clearResendCooldown();
+        await this.loadProfile(refreshed);
         this.user.set(refreshed);
-        await this.loadProfile(refreshed).catch(() => undefined);
         return { status: 'already-verified', email: refreshed.email ?? '' };
       }
 

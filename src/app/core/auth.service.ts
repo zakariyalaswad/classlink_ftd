@@ -316,9 +316,9 @@ export class AuthService implements OnDestroy {
   }
 
   /**
-   * Creates the Firebase account + application profile and sends Firebase's native verification email.
-   * Keeps the unverified user authenticated in Firebase (but blocked from protected features) so
-   * resend verification and status reload work reliably without storing their password.
+   * Creates only the Firebase Authentication account and sends its native verification email.
+   * The ClassLink database profile and welcome email are created later, after Firebase confirms
+   * emailVerified=true and a verified ID token is available.
    */
   async signup(prenom: string, nom: string, email: string, password: string): Promise<void> {
     try {

@@ -18,6 +18,8 @@ export interface Utilisateur {
   prenom: string;
   email: string;
   photoUrl?: string | null;
+  emailVerified?: boolean;
+  welcomeEmailSent?: boolean;
 }
 
 export interface ParametresClasse {

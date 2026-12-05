@@ -480,7 +480,21 @@ export class AuthService implements OnDestroy {
   }
 
   private async sendVerificationEmail(user: User): Promise<void> {
-    await this.adapter.sendEmailVerification(user, this.verificationSettings());
+    try {
+      await this.adapter.sendEmailVerification(user, this.verificationSettings());
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      // If the site's domain is not in Firebase "Authorized domains", the custom continue URL is rejected and
+      // NO email is sent. Retry without it so the user still receives Firebase's default verification email.
+      if (code === 'auth/unauthorized-continue-uri' || code === 'auth/invalid-continue-uri') {
+        console.warn(
+          `[ClassLink] ${window.location.origin} is not an authorized Firebase domain; sending verification email without continue URL.`,
+        );
+        await this.adapter.sendEmailVerification(user);
+        return;
+      }
+      throw e;
+    }
   }
 
   verificationSettings(): ActionCodeSettings {

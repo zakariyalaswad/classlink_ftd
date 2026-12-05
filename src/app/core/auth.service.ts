@@ -324,7 +324,8 @@ export class AuthService implements OnDestroy {
 
       await this.sendVerificationEmail(cred.user);
       this.startResendCooldown();
-      await this.api.register(nom, prenom).catch(() => undefined);
+      // Do not create a ClassLink profile or send the welcome email before Firebase verifies the address.
+      // The profile is created by loadProfile() only after a verified ID token is available.
     } catch (e) {
       throw this.friendly(e);
     }

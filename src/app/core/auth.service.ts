@@ -321,8 +321,21 @@ export class AuthService implements OnDestroy {
    * emailVerified=true and a verified ID token is available.
    */
   async signup(prenom: string, nom: string, email: string, password: string): Promise<void> {
+    let cred: UserCredential;
     try {
-      const cred = await this.adapter.createUserWithEmailAndPassword(this.auth, email, password);
+      cred = await this.adapter.createUserWithEmailAndPassword(this.auth, email, password);
+    } catch (e) {
+      if ((e as { code?: string }).code === 'auth/email-already-in-use') {
+        // The account exists in Firebase Authentication (deleting your app database does NOT delete it).
+        // If it was never verified, sign in with the same credentials and send a fresh verification email
+        // instead of leaving the user stuck with "account already exists" and no email.
+        await this.resumeUnverifiedSignup(email, password);
+        return;
+      }
+      throw this.friendly(e);
+    }
+
+    try {
       await this.adapter.updateProfile(cred.user, { displayName: `${prenom} ${nom}` });
       this.firebaseUser.set(cred.user);
       this.user.set(null);
@@ -332,6 +345,34 @@ export class AuthService implements OnDestroy {
       this.startResendCooldown();
       // Do not create a ClassLink profile or send the welcome email before Firebase verifies the address.
       // The profile is created by loadProfile() only after a verified ID token is available.
+    } catch (e) {
+      throw this.friendly(e);
+    }
+  }
+
+  /** Re-sends the verification email when someone signs up again with an address that is still unverified. */
+  private async resumeUnverifiedSignup(email: string, password: string): Promise<void> {
+    let existing: UserCredential;
+    try {
+      existing = await this.adapter.signInWithEmailAndPassword(this.auth, email, password);
+    } catch {
+      throw new Error(
+        'Un compte existe déjà avec cet email. Connectez-vous, ou utilisez « Mot de passe oublié » si vous ne vous en souvenez plus.',
+      );
+    }
+    await this.adapter.reload(existing.user).catch(() => undefined);
+    const user = this.auth.currentUser ?? existing.user;
+    this.firebaseUser.set(user);
+    if (user.emailVerified) {
+      this.user.set(null);
+      this.profile.set(null);
+      throw new Error('Cette adresse email est déjà vérifiée. Connectez-vous directement.');
+    }
+    this.user.set(null);
+    this.profile.set(null);
+    try {
+      await this.sendVerificationEmail(user);
+      this.startResendCooldown();
     } catch (e) {
       throw this.friendly(e);
     }

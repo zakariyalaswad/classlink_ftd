@@ -1,6 +1,7 @@
 import { inject, Injectable } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { environment } from '../../environments/environment';
+import { ApiService } from './api.service';
 
 export interface StoredFileAttachment {
   name: string;
@@ -21,6 +22,7 @@ const STORE_NAME = 'files';
 @Injectable({ providedIn: 'root' })
 export class FileStorageService {
   private readonly sanitizer = inject(DomSanitizer);
+  private readonly api = inject(ApiService, { optional: true });
   private dbPromise: Promise<IDBDatabase> | null = null;
   private readonly memoryCache = new Map<string, string>();
 
@@ -105,20 +107,22 @@ export class FileStorageService {
   }
 
   /**
-   * Uploads a non-image File directly to Cloudinary using signed upload in its original file type
+   * Uploads a non-image File directly to Cloudinary using a backend-issued signature
    * and returns the permanent HTTPS `secure_url`.
    */
   async uploadToCloudinary(file: File, folder = 'classlink'): Promise<string> {
-    const { cloudName, apiKey, apiSecret } = environment.cloudinary;
-    const timestamp = Math.round(Date.now() / 1000).toString();
-    const signature = await this.sha1Hex(`folder=${folder}&timestamp=${timestamp}${apiSecret}`);
+    if (!this.api) {
+      throw new Error('Service API indisponible pour signer le téléversement.');
+    }
+    const signed = await this.api.getCloudinarySignature(folder);
+    const cloudName = signed.cloudName || environment.cloudinary.cloudName;
 
     const formData = new FormData();
     formData.append('file', file, file.name);
-    formData.append('api_key', apiKey);
-    formData.append('timestamp', timestamp);
-    formData.append('folder', folder);
-    formData.append('signature', signature);
+    formData.append('api_key', signed.apiKey);
+    formData.append('timestamp', signed.timestamp);
+    formData.append('folder', signed.folder);
+    formData.append('signature', signed.signature);
 
     const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`, {
       method: 'POST',
@@ -141,14 +145,6 @@ export class FileStorageService {
       reader.onerror = () => resolve('');
       reader.readAsDataURL(file);
     });
-  }
-
-  private async sha1Hex(input: string): Promise<string> {
-    const encoded = new TextEncoder().encode(input);
-    const hashBuffer = await crypto.subtle.digest('SHA-1', encoded);
-    return Array.from(new Uint8Array(hashBuffer))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
   }
 
   trustUrl(url: string): SafeResourceUrl {

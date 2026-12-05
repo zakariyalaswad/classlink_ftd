@@ -1,11 +1,16 @@
-import { inject, Injectable, signal } from '@angular/core';
+import { computed, inject, Injectable, InjectionToken, OnDestroy, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { FirebaseApp, getApp, getApps, initializeApp } from 'firebase/app';
 import {
+  ActionCodeSettings,
+  Auth,
   createUserWithEmailAndPassword,
   getAuth,
+  getIdToken,
+  getIdTokenResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  reload,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -13,11 +18,57 @@ import {
   signOut,
   updateProfile,
   User,
+  UserCredential,
 } from 'firebase/auth';
 import { environment } from '../../environments/environment';
 import { ApiService } from './api.service';
 import { FileStorageService } from './file-storage.service';
 import { Utilisateur } from './models';
+
+export interface FirebaseAuthAdapter {
+  getAuth: (app: FirebaseApp) => Auth;
+  onAuthStateChanged: (auth: Auth, nextOrObserver: (user: User | null) => void) => () => void;
+  createUserWithEmailAndPassword: (auth: Auth, email: string, password: string) => Promise<UserCredential>;
+  signInWithEmailAndPassword: (auth: Auth, email: string, password: string) => Promise<UserCredential>;
+  signInWithPopup: (auth: Auth, provider: GoogleAuthProvider) => Promise<UserCredential>;
+  signOut: (auth: Auth) => Promise<void>;
+  updateProfile: (user: User, profile: { displayName?: string | null; photoURL?: string | null }) => Promise<void>;
+  sendEmailVerification: (user: User, actionCodeSettings?: ActionCodeSettings) => Promise<void>;
+  sendPasswordResetEmail: (auth: Auth, email: string, actionCodeSettings?: ActionCodeSettings) => Promise<void>;
+  reload: (user: User) => Promise<void>;
+  getIdToken: (user: User, forceRefresh?: boolean) => Promise<string>;
+  getIdTokenResult: (user: User, forceRefresh?: boolean) => Promise<{ claims: Record<string, unknown> }>;
+  createGoogleProvider: () => GoogleAuthProvider;
+}
+
+export const FIREBASE_AUTH_ADAPTER = new InjectionToken<FirebaseAuthAdapter>('FIREBASE_AUTH_ADAPTER', {
+  providedIn: 'root',
+  factory: () => ({
+    getAuth,
+    onAuthStateChanged,
+    createUserWithEmailAndPassword,
+    signInWithEmailAndPassword,
+    signInWithPopup,
+    signOut,
+    updateProfile,
+    sendEmailVerification,
+    sendPasswordResetEmail,
+    reload,
+    getIdToken,
+    getIdTokenResult,
+    createGoogleProvider: () => new GoogleAuthProvider(),
+  }),
+});
+
+export type ResendVerificationResult =
+  | { status: 'sent'; email: string }
+  | { status: 'already-verified'; email: string };
+
+export interface VerificationStatusResult {
+  authenticated: boolean;
+  verified: boolean;
+  email: string;
+}
 
 const FIREBASE_ERRORS: Record<string, string> = {
   'auth/invalid-credential': 'Email ou mot de passe incorrect.',
@@ -25,13 +76,19 @@ const FIREBASE_ERRORS: Record<string, string> = {
   'auth/email-already-in-use': 'Un compte existe déjà avec cet email.',
   'auth/weak-password': 'Mot de passe trop faible (6 caractères minimum).',
   'auth/operation-not-allowed': "La connexion par email n'est pas activée dans Firebase Authentication.",
-  'auth/too-many-requests': 'Trop de tentatives, réessayez plus tard.',
+  'auth/too-many-requests': 'Trop de tentatives. Veuillez patienter quelques instants avant de réessayer.',
   'auth/popup-closed-by-user': 'Connexion Google annulée.',
   'auth/popup-blocked': 'La fenêtre Google a été bloquée par le navigateur.',
   'auth/cancelled-popup-request': 'Connexion Google annulée.',
   'auth/unauthorized-domain': "Ce domaine n'est pas autorisé dans Firebase Authentication.",
-  'auth/unauthorized-continue-uri': 'Domaine de redirection non autorisé dans Firebase.',
-  'auth/network-request-failed': 'Problème de réseau.',
+  'auth/unauthorized-continue-uri':
+    "Le domaine de redirection n'est pas autorisé dans Firebase Authentication (Authorized domains).",
+  'auth/invalid-continue-uri': "L'URL de redirection pour la vérification d'email est invalide.",
+  'auth/invalid-user-token': 'Votre session a expiré. Veuillez vous reconnecter.',
+  'auth/user-token-expired': 'Votre session a expiré. Veuillez vous reconnecter.',
+  'auth/expired-action-code': 'Ce lien de vérification a expiré. Veuillez demander un nouvel email.',
+  'auth/invalid-action-code': 'Ce lien de vérification est invalide ou a déjà été utilisé.',
+  'auth/network-request-failed': 'Problème de réseau. Vérifiez votre connexion Internet.',
   'auth/missing-password': 'Le mot de passe est requis.',
   'auth/missing-email': "L'adresse email est requise.",
   'auth/user-disabled': 'Ce compte a été désactivé.',
@@ -39,7 +96,13 @@ const FIREBASE_ERRORS: Record<string, string> = {
   'auth/wrong-password': 'Email ou mot de passe incorrect.',
 };
 
-/** Thrown when a user tries to log in before clicking the activation link received by email. */
+const INVALID_SESSION_CODES = new Set([
+  'auth/invalid-user-token',
+  'auth/user-token-expired',
+  'auth/user-disabled',
+]);
+
+/** Thrown when a user tries to log in before verifying their email address. */
 export class EmailNotVerifiedError extends Error {
   constructor(readonly email: string) {
     super(
@@ -52,15 +115,38 @@ export class EmailNotVerifiedError extends Error {
 
 /** Firebase Authentication (email/password & Google) + application profile held by the API. */
 @Injectable({ providedIn: 'root' })
-export class AuthService {
+export class AuthService implements OnDestroy {
+  static readonly RESEND_COOLDOWN_SECONDS = 60;
+
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
   private readonly fileStorage = inject(FileStorageService);
-  readonly firebaseApp: FirebaseApp = getApps().length ? getApp() : initializeApp(environment.firebase);
-  private readonly auth = getAuth(this.firebaseApp);
+  private readonly adapter = inject(FIREBASE_AUTH_ADAPTER);
 
+  readonly firebaseApp: FirebaseApp = getApps().length ? getApp() : initializeApp(environment.firebase);
+  private readonly auth: Auth = this.adapter.getAuth(this.firebaseApp);
+
+  /** Raw authenticated Firebase user (may be verified OR unverified). */
+  readonly firebaseUser = signal<User | null>(null);
+  /** Verified Firebase user allowed to access protected ClassLink features and API endpoints. */
   readonly user = signal<User | null>(null);
   readonly profile = signal<Utilisateur | null>(null);
+
+  readonly isAuthenticated = computed(() => this.firebaseUser() !== null);
+  readonly isEmailVerified = computed(() => this.firebaseUser()?.emailVerified === true);
+  readonly isUnverifiedAuthenticated = computed(() => {
+    const u = this.firebaseUser();
+    return u !== null && !u.emailVerified;
+  });
+  readonly pendingVerificationEmail = computed(() => {
+    const u = this.firebaseUser();
+    return u && !u.emailVerified ? (u.email ?? '') : '';
+  });
+
+  readonly resendCooldownSeconds = signal(0);
+  private cooldownEndsAt = 0;
+  private cooldownInterval: ReturnType<typeof setInterval> | null = null;
+  private unsubscribeAuthState: (() => void) | null = null;
 
   /** Resolves once the initial Firebase session has been restored. */
   readonly ready: Promise<void>;
@@ -69,25 +155,75 @@ export class AuthService {
     this.auth.languageCode = 'fr';
     let first = true;
     this.ready = new Promise((resolve) => {
-      onAuthStateChanged(this.auth, async (u) => {
-        // An account whose email is not verified yet is treated as signed out: it cannot access ClassLink.
-        const allowed = u && u.emailVerified ? u : null;
-        this.user.set(allowed);
-        if (allowed) {
-          await this.loadProfile(allowed).catch(() => undefined);
-        } else {
-          this.profile.set(null);
-        }
-        if (first) {
-          first = false;
-          resolve();
+      this.unsubscribeAuthState = this.adapter.onAuthStateChanged(this.auth, async (u) => {
+        try {
+          if (!u) {
+            this.clearSessionSignals();
+            return;
+          }
+          let latest: User = u;
+          if (!latest.emailVerified) {
+            try {
+              await this.adapter.reload(latest);
+              latest = this.auth.currentUser ?? latest;
+            } catch (err) {
+              const code = (err as { code?: string }).code;
+              if (code && INVALID_SESSION_CODES.has(code)) {
+                await this.adapter.signOut(this.auth).catch(() => undefined);
+                this.clearSessionSignals();
+                return;
+              }
+            }
+          }
+          await this.syncAuthenticatedUser(latest);
+        } finally {
+          if (first) {
+            first = false;
+            resolve();
+          }
         }
       });
     });
   }
 
-  async idToken(): Promise<string | null> {
-    return (await this.auth.currentUser?.getIdToken()) ?? null;
+  ngOnDestroy(): void {
+    this.clearResendCooldown();
+    if (this.unsubscribeAuthState) {
+      this.unsubscribeAuthState();
+      this.unsubscribeAuthState = null;
+    }
+  }
+
+  async idToken(forceRefresh = false): Promise<string | null> {
+    const current = this.auth.currentUser ?? this.firebaseUser();
+    if (!current) return null;
+    return (await this.adapter.getIdToken(current, forceRefresh)) ?? null;
+  }
+
+  private async syncAuthenticatedUser(u: User): Promise<void> {
+    this.firebaseUser.set(u);
+    if (u.emailVerified) {
+      try {
+        const tokenResult = await this.adapter.getIdTokenResult(u);
+        if (tokenResult?.claims?.['email_verified'] !== true) {
+          await this.adapter.getIdToken(u, true);
+        }
+      } catch {
+        await this.adapter.getIdToken(u, true).catch(() => undefined);
+      }
+      this.clearResendCooldown();
+      this.user.set(u);
+      await this.loadProfile(u).catch(() => undefined);
+    } else {
+      this.user.set(null);
+      this.profile.set(null);
+    }
+  }
+
+  private clearSessionSignals(): void {
+    this.firebaseUser.set(null);
+    this.user.set(null);
+    this.profile.set(null);
   }
 
   private async loadProfile(u: User): Promise<void> {
@@ -110,29 +246,59 @@ export class AuthService {
   }
 
   async login(email: string, password: string): Promise<void> {
-    let cred;
+    let cred: UserCredential;
     try {
-      cred = await signInWithEmailAndPassword(this.auth, email, password);
+      cred = await this.adapter.signInWithEmailAndPassword(this.auth, email, password);
     } catch (e) {
       throw this.friendly(e);
     }
-    if (!cred.user.emailVerified) {
-      await signOut(this.auth);
-      throw new EmailNotVerifiedError(email);
+
+    let freshUser = cred.user;
+    try {
+      await this.adapter.reload(freshUser);
+      freshUser = this.auth.currentUser ?? freshUser;
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code && INVALID_SESSION_CODES.has(code)) {
+        await this.adapter.signOut(this.auth).catch(() => undefined);
+        this.clearSessionSignals();
+        throw this.friendly(e);
+      }
     }
+
+    this.firebaseUser.set(freshUser);
+    if (!freshUser.emailVerified) {
+      this.user.set(null);
+      this.profile.set(null);
+      throw new EmailNotVerifiedError(freshUser.email ?? email);
+    }
+
+    await this.adapter.getIdToken(freshUser, true);
+    this.clearResendCooldown();
+    this.user.set(freshUser);
+    await this.loadProfile(freshUser).catch(() => undefined);
     await this.settled();
     await this.router.navigateByUrl('/home');
   }
 
   async loginWithGoogle(): Promise<void> {
     try {
-      const cred = await signInWithPopup(this.auth, new GoogleAuthProvider());
-      if (!cred.user.emailVerified) {
-        await signOut(this.auth);
-        throw new EmailNotVerifiedError(cred.user.email ?? '');
+      const cred = await this.adapter.signInWithPopup(this.auth, this.adapter.createGoogleProvider());
+      let freshUser = cred.user;
+      await this.adapter.reload(freshUser).catch(() => undefined);
+      freshUser = this.auth.currentUser ?? freshUser;
+
+      this.firebaseUser.set(freshUser);
+      if (!freshUser.emailVerified) {
+        this.user.set(null);
+        this.profile.set(null);
+        throw new EmailNotVerifiedError(freshUser.email ?? '');
       }
-      this.user.set(cred.user);
-      await this.loadProfile(cred.user);
+
+      await this.adapter.getIdToken(freshUser, true);
+      this.clearResendCooldown();
+      this.user.set(freshUser);
+      await this.loadProfile(freshUser);
     } catch (e) {
       if (e instanceof EmailNotVerifiedError) throw e;
       throw this.friendly(e);
@@ -141,52 +307,117 @@ export class AuthService {
   }
 
   /**
-   * Creates the Firebase account + application profile, sends the activation email and signs out:
-   * the user must click the link received by email before being able to log in.
+   * Creates the Firebase account + application profile and sends Firebase's native verification email.
+   * Keeps the unverified user authenticated in Firebase (but blocked from protected features) so
+   * resend verification and status reload work reliably without storing their password.
    */
   async signup(prenom: string, nom: string, email: string, password: string): Promise<void> {
     try {
-      const cred = await createUserWithEmailAndPassword(this.auth, email, password);
-      await updateProfile(cred.user, { displayName: `${prenom} ${nom}` });
-      // Send the activation email first so a transient API error cannot prevent verification delivery
-      // (first verified login will still register the profile via loadProfile).
-      await this.sendVerificationEmailSafe(cred.user);
+      const cred = await this.adapter.createUserWithEmailAndPassword(this.auth, email, password);
+      await this.adapter.updateProfile(cred.user, { displayName: `${prenom} ${nom}` });
+      this.firebaseUser.set(cred.user);
+      this.user.set(null);
+      this.profile.set(null);
+
+      await this.sendVerificationEmail(cred.user);
+      this.startResendCooldown();
       await this.api.register(nom, prenom).catch(() => undefined);
     } catch (e) {
       throw this.friendly(e);
-    } finally {
-      if (this.auth.currentUser && !this.auth.currentUser.emailVerified) {
-        await signOut(this.auth).catch(() => undefined);
-      }
     }
   }
 
-  /** Re-sends the activation email (requires the credentials, since the account is not signed in). */
-  async resendVerification(email: string, password: string): Promise<void> {
+  /**
+   * Reloads the active Firebase user, checks the latest `emailVerified` status,
+   * force-refreshes the Firebase ID token when verified, and updates Angular auth state.
+   */
+  async refreshVerificationStatus(): Promise<VerificationStatusResult> {
+    const current = this.auth.currentUser ?? this.firebaseUser();
+    if (!current) {
+      this.clearSessionSignals();
+      return { authenticated: false, verified: false, email: '' };
+    }
+
+    let refreshed = current;
     try {
-      const cred = await signInWithEmailAndPassword(this.auth, email, password);
-      if (cred.user.emailVerified) {
-        await signOut(this.auth);
-        return;
-      }
-      await this.sendVerificationEmailSafe(cred.user);
+      await this.adapter.reload(current);
+      refreshed = this.auth.currentUser ?? current;
     } catch (e) {
-      throw this.friendly(e);
-    } finally {
-      if (this.auth.currentUser && !this.auth.currentUser.emailVerified) {
-        await signOut(this.auth).catch(() => undefined);
+      const code = (e as { code?: string }).code;
+      if (code && INVALID_SESSION_CODES.has(code)) {
+        await this.adapter.signOut(this.auth).catch(() => undefined);
+        this.clearSessionSignals();
       }
+      throw this.friendly(e);
+    }
+
+    this.firebaseUser.set(refreshed);
+    if (refreshed.emailVerified) {
+      await this.adapter.getIdToken(refreshed, true);
+      this.clearResendCooldown();
+      this.user.set(refreshed);
+      await this.loadProfile(refreshed).catch(() => undefined);
+      return { authenticated: true, verified: true, email: refreshed.email ?? '' };
+    }
+
+    this.user.set(null);
+    this.profile.set(null);
+    return { authenticated: true, verified: false, email: refreshed.email ?? '' };
+  }
+
+  /**
+   * Re-sends the Firebase verification email for the currently authenticated Firebase user,
+   * enforcing a 60-second cooldown and refreshing verification state before sending.
+   */
+  async resendVerification(): Promise<ResendVerificationResult> {
+    const remaining = this.resendCooldownSeconds();
+    if (remaining > 0) {
+      throw new Error(`Veuillez patienter ${remaining} seconde(s) avant de renvoyer l'email.`);
+    }
+
+    const current = this.auth.currentUser ?? this.firebaseUser();
+    if (!current) {
+      throw new Error(
+        'Votre session a expiré ou vous êtes déconnecté(e). Veuillez vous reconnecter pour recevoir un nouvel email de vérification.',
+      );
+    }
+
+    try {
+      await this.adapter.reload(current);
+      const refreshed = this.auth.currentUser ?? current;
+      this.firebaseUser.set(refreshed);
+
+      if (refreshed.emailVerified) {
+        await this.adapter.getIdToken(refreshed, true);
+        this.clearResendCooldown();
+        this.user.set(refreshed);
+        await this.loadProfile(refreshed).catch(() => undefined);
+        return { status: 'already-verified', email: refreshed.email ?? '' };
+      }
+
+      await this.sendVerificationEmail(refreshed);
+      this.startResendCooldown();
+      return { status: 'sent', email: refreshed.email ?? '' };
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code && INVALID_SESSION_CODES.has(code)) {
+        await this.adapter.signOut(this.auth).catch(() => undefined);
+        this.clearSessionSignals();
+      } else if (code === 'auth/too-many-requests') {
+        this.startResendCooldown();
+      }
+      throw this.friendly(e);
     }
   }
 
   async resetPassword(email: string): Promise<void> {
     try {
-      await sendPasswordResetEmail(this.auth, email, this.verificationSettings());
+      await this.adapter.sendPasswordResetEmail(this.auth, email, this.passwordResetSettings());
     } catch (e) {
       const code = (e as { code?: string }).code;
       if (code === 'auth/unauthorized-continue-uri' || code === 'auth/invalid-continue-uri') {
         try {
-          await sendPasswordResetEmail(this.auth, email);
+          await this.adapter.sendPasswordResetEmail(this.auth, email);
         } catch (fallbackErr) {
           throw this.friendly(fallbackErr);
         }
@@ -197,28 +428,51 @@ export class AuthService {
     await this.api.forgotPassword(email).catch(() => undefined);
   }
 
-  private async sendVerificationEmailSafe(user: User): Promise<void> {
-    try {
-      await sendEmailVerification(user, this.verificationSettings());
-    } catch (e) {
-      const code = (e as { code?: string }).code;
-      if (code === 'auth/unauthorized-continue-uri' || code === 'auth/invalid-continue-uri') {
-        await sendEmailVerification(user);
-        return;
+  private async sendVerificationEmail(user: User): Promise<void> {
+    await this.adapter.sendEmailVerification(user, this.verificationSettings());
+  }
+
+  verificationSettings(): ActionCodeSettings {
+    return {
+      url: `${window.location.origin}/verify-email?source=firebase`,
+      handleCodeInApp: false,
+    };
+  }
+
+  private passwordResetSettings(): ActionCodeSettings {
+    return {
+      url: `${window.location.origin}/login`,
+      handleCodeInApp: false,
+    };
+  }
+
+  private startResendCooldown(seconds = AuthService.RESEND_COOLDOWN_SECONDS): void {
+    this.clearResendCooldown();
+    this.cooldownEndsAt = Date.now() + seconds * 1000;
+    this.resendCooldownSeconds.set(seconds);
+    this.cooldownInterval = setInterval(() => {
+      const left = Math.max(0, Math.ceil((this.cooldownEndsAt - Date.now()) / 1000));
+      this.resendCooldownSeconds.set(left);
+      if (left <= 0) {
+        this.clearResendCooldown();
       }
-      throw e;
+    }, 1000);
+  }
+
+  clearResendCooldown(): void {
+    if (this.cooldownInterval !== null) {
+      clearInterval(this.cooldownInterval);
+      this.cooldownInterval = null;
     }
+    this.cooldownEndsAt = 0;
+    this.resendCooldownSeconds.set(0);
   }
 
-  private verificationSettings() {
-    return { url: `${window.location.origin}/login`, handleCodeInApp: false };
-  }
-
-  async logout(): Promise<void> {
-    await signOut(this.auth);
-    this.user.set(null);
-    this.profile.set(null);
-    await this.router.navigateByUrl('/');
+  async logout(redirectTo = '/'): Promise<void> {
+    this.clearResendCooldown();
+    await this.adapter.signOut(this.auth);
+    this.clearSessionSignals();
+    await this.router.navigateByUrl(redirectTo);
   }
 
   async updateProfile(nom: string, prenom: string, photoUrl?: string | null): Promise<void> {

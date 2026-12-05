@@ -61,6 +61,11 @@ describe('ClassLink QA Business Rules', () => {
   let authStub: jasmine.SpyObj<AuthService> & {
     user: ReturnType<typeof signal<{ uid: string } | null>>;
     profile: ReturnType<typeof signal<Utilisateur | null>>;
+    resendCooldownSeconds: ReturnType<typeof signal<number>>;
+    isAuthenticated: ReturnType<typeof signal<boolean>>;
+    isEmailVerified: ReturnType<typeof signal<boolean>>;
+    isUnverifiedAuthenticated: ReturnType<typeof signal<boolean>>;
+    pendingVerificationEmail: ReturnType<typeof signal<string>>;
   };
 
   beforeEach(() => {
@@ -98,6 +103,7 @@ describe('ClassLink QA Business Rules', () => {
       'loginWithGoogle',
       'signup',
       'resendVerification',
+      'refreshVerificationStatus',
       'resetPassword',
       'fullName',
       'photoUrl',
@@ -113,6 +119,11 @@ describe('ClassLink QA Business Rules', () => {
         prenom: 'Alice',
         email: 'alice@classlink.test',
       }),
+      resendCooldownSeconds: signal(0),
+      isAuthenticated: signal(true),
+      isEmailVerified: signal(true),
+      isUnverifiedAuthenticated: signal(false),
+      pendingVerificationEmail: signal(''),
     });
   });
 
@@ -384,7 +395,7 @@ describe('ClassLink QA Business Rules', () => {
   });
 
   describe('Email verification flow (LoginComponent)', () => {
-    it('switches to login with activation notice after signup and shows resend option for unverified login', async () => {
+    it('navigates to /verify-email after signup and shows resend option for unverified login without password dependency', async () => {
       authStub.signup.and.resolveTo();
       authStub.login.and.rejectWith(new EmailNotVerifiedError('nouveau@gmail.com'));
 
@@ -396,6 +407,9 @@ describe('ClassLink QA Business Rules', () => {
           { provide: AuthService, useValue: authStub },
         ],
       }).compileComponents();
+
+      const router = TestBed.inject(Router);
+      const navSpy = spyOn(router, 'navigate').and.resolveTo(true);
 
       const fixture = TestBed.createComponent(LoginComponent);
       const comp = fixture.componentInstance;
@@ -411,14 +425,16 @@ describe('ClassLink QA Business Rules', () => {
       fixture.detectChanges();
 
       expect(authStub.signup).toHaveBeenCalledWith('Sara', 'Benali', 'sara.benali@gmail.com', 'Secret123');
-      expect(comp.mode()).toBe('login');
       expect(comp.password).toBe('');
-      expect(comp.info()).toContain('activation');
+      expect(comp.confirmPassword).toBe('');
+      expect(navSpy).toHaveBeenCalledWith(['/verify-email'], { queryParams: { registered: '1' } });
 
-      // Login rejected when email not verified
+      // Login rejected when email not verified (even if password is cleared afterwards)
+      comp.mode.set('login');
       comp.email = 'nouveau@gmail.com';
       comp.password = 'Secret123';
       await comp.submit();
+      comp.password = '';
       fixture.detectChanges();
 
       expect(comp.error()).toContain("n'est pas encore vérifiée");

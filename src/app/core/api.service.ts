@@ -79,6 +79,17 @@ export class ApiService {
   submit(devoirId: string, texte: string) { return this.post<Remise>(`/assignments/${devoirId}/submissions`, { texte }); }
   grade(remiseId: string, note: number, correction: string) { return this.put<Remise>(`/submissions/${remiseId}/grade`, { note, correction }); }
 
+  // --- uploads
+  getCloudinarySignature(folder = 'classlink') {
+    return this.post<{
+      cloudName: string;
+      apiKey: string;
+      timestamp: string;
+      folder: string;
+      signature: string;
+    }>('/uploads/cloudinary-signature', { folder });
+  }
+
   // --- notifications
   getNotifications() { return this.get<AppNotification[]>('/notifications'); }
   markRead(id: string) { return this.put<unknown>(`/notifications/${id}/read`); }

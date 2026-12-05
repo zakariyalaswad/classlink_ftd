@@ -11,7 +11,5 @@ export const environment = {
   },
   cloudinary: {
     cloudName: 'kikly524',
-    apiKey: '665972839163596',
-    apiSecret: '5GkU_AmgDt-XUxeOEe_uM4cRB78',
   },
 };

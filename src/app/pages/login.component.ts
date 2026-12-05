@@ -1,7 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AuthService, EmailNotVerifiedError } from '../core/auth.service';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { IconComponent } from '../shared/icon.component';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -57,14 +57,22 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
         }
         @if (error()) { <p class="text-sm text-red-600">{{ error() }}</p> }
         @if (canResend()) {
-          <button
-            type="button"
-            class="text-sm text-blue-700 hover:underline disabled:opacity-50 w-full"
-            (click)="resend()"
-            [disabled]="busy()"
-          >
-            Renvoyer l'email d'activation
-          </button>
+          <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-2">
+            <button
+              type="button"
+              class="btn-light w-full text-xs"
+              (click)="resend()"
+              [disabled]="busy() || auth.resendCooldownSeconds() > 0"
+            >
+              @if (resending()) {
+                <app-icon name="spinner" [size]="14" />
+              }
+              <span>{{ resendLabel() }}</span>
+            </button>
+            <a routerLink="/verify-email" class="block text-center text-xs font-semibold text-blue-700 hover:underline">
+              Ouvrir la page de vérification
+            </a>
+          </div>
         }
         <button type="submit" class="btn w-full" [disabled]="busy()">
           @if (formBusy()) {
@@ -124,14 +132,22 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   `,
 })
 export class LoginComponent {
-  private readonly auth = inject(AuthService);
+  readonly auth = inject(AuthService);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   mode = signal<'login' | 'signup' | 'forgot'>(
     this.route.snapshot.queryParamMap.get('mode') === 'signup' ? 'signup' : 'login',
   );
   formBusy = signal(false);
   googleBusy = signal(false);
-  busy = computed(() => this.formBusy() || this.googleBusy());
+  resending = signal(false);
+  busy = computed(() => this.formBusy() || this.googleBusy() || this.resending());
+  resendLabel = computed(() => {
+    if (this.resending()) return 'Envoi en cours...';
+    const cooldown = this.auth.resendCooldownSeconds();
+    if (cooldown > 0) return `Renvoyer dans ${cooldown}s`;
+    return "Renvoyer l'email de vérification";
+  });
   error = signal('');
   info = signal('');
   canResend = signal(false);
@@ -149,6 +165,7 @@ export class LoginComponent {
       await this.auth.loginWithGoogle();
     } catch (e) {
       this.error.set((e as Error).message);
+      this.canResend.set(e instanceof EmailNotVerifiedError);
     } finally {
       this.googleBusy.set(false);
     }
@@ -211,33 +228,36 @@ export class LoginComponent {
         await this.auth.login(email, this.password);
       } else {
         await this.auth.signup(this.prenom.trim(), this.nom.trim(), email, this.password);
-        this.mode.set('login');
         this.password = this.confirmPassword = '';
-        this.info.set(
-          `Compte créé ! Un email d'activation a été envoyé à ${email}. ` +
-            'Cliquez sur le lien reçu (vérifiez aussi les spams) puis connectez-vous.',
-        );
+        await this.router.navigate(['/verify-email'], { queryParams: { registered: '1' } });
       }
     } catch (e) {
       this.error.set((e as Error).message);
-      this.canResend.set(e instanceof EmailNotVerifiedError && !!this.password);
+      this.canResend.set(e instanceof EmailNotVerifiedError);
     } finally {
       this.formBusy.set(false);
     }
   }
 
   async resend(): Promise<void> {
-    if (this.busy()) return;
-    this.formBusy.set(true);
+    if (this.busy() || this.auth.resendCooldownSeconds() > 0) return;
+    this.resending.set(true);
     try {
-      await this.auth.resendVerification(this.email.trim(), this.password);
+      const result = await this.auth.resendVerification();
       this.error.set('');
-      this.canResend.set(false);
-      this.info.set(`Un nouvel email d'activation a été envoyé à ${this.email.trim()}.`);
+      if (result.status === 'already-verified') {
+        this.canResend.set(false);
+        this.info.set('Votre adresse email est déjà vérifiée. Redirection en cours...');
+        await this.router.navigateByUrl('/home');
+        return;
+      }
+      this.info.set(
+        `Un nouvel email de vérification a été envoyé${result.email ? ' à ' + result.email : ''}.`,
+      );
     } catch (e) {
       this.error.set((e as Error).message);
     } finally {
-      this.formBusy.set(false);
+      this.resending.set(false);
     }
   }
 

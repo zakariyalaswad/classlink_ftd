@@ -187,13 +187,14 @@ export class AuthService {
       if (code === 'auth/unauthorized-continue-uri' || code === 'auth/invalid-continue-uri') {
         try {
           await sendPasswordResetEmail(this.auth, email);
-          return;
         } catch (fallbackErr) {
           throw this.friendly(fallbackErr);
         }
+      } else {
+        throw this.friendly(e);
       }
-      throw this.friendly(e);
     }
+    await this.api.forgotPassword(email).catch(() => undefined);
   }
 
   private async sendVerificationEmailSafe(user: User): Promise<void> {

@@ -424,6 +424,41 @@ describe('ClassLink QA Business Rules', () => {
       expect(comp.error()).toContain("n'est pas encore vérifiée");
       expect(comp.canResend()).toBeTrue();
     });
+
+    it('opens Mot de passe oublié mode, sends reset email, and returns to login', async () => {
+      authStub.resetPassword.and.resolveTo();
+
+      await TestBed.configureTestingModule({
+        imports: [LoginComponent],
+        providers: [
+          provideZonelessChangeDetection(),
+          provideRouter([]),
+          { provide: AuthService, useValue: authStub },
+        ],
+      }).compileComponents();
+
+      const fixture = TestBed.createComponent(LoginComponent);
+      const comp = fixture.componentInstance;
+      fixture.detectChanges();
+
+      comp.email = 'zakariyalaswad@gmail.com';
+      comp.openForgotMode();
+      fixture.detectChanges();
+
+      expect(comp.mode()).toBe('forgot');
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.textContent).toContain("Envoyer l'email de réinitialisation");
+
+      await comp.submit();
+      fixture.detectChanges();
+
+      expect(authStub.resetPassword).toHaveBeenCalledWith('zakariyalaswad@gmail.com');
+      expect(comp.info()).toContain('réinitialisation');
+
+      comp.backToLogin();
+      fixture.detectChanges();
+      expect(comp.mode()).toBe('login');
+    });
   });
 
   describe('Archived classes role actions (ArchivedClassesComponent)', () => {

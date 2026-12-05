@@ -133,7 +133,10 @@ export class AuthService implements OnDestroy {
   readonly profile = signal<Utilisateur | null>(null);
 
   readonly isAuthenticated = computed(() => this.firebaseUser() !== null);
-  readonly isEmailVerified = computed(() => this.firebaseUser()?.emailVerified === true);
+  // Derive verification from `user`, which changes from null to the refreshed Firebase User.
+  // Firebase reload() mutates the same User object, so a signal holding firebaseUser alone
+  // may not emit when emailVerified changes in place.
+  readonly isEmailVerified = computed(() => this.user()?.emailVerified === true);
   readonly isUnverifiedAuthenticated = computed(() => {
     const u = this.firebaseUser();
     return u !== null && !u.emailVerified;
